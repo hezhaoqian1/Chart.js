@@ -56,47 +56,33 @@ function toClip(value) {
   };
 }
 
-function getSortedDatasetIndices(chart, filterVisible) {
-  const keys = [];
-  const metasets = chart._getSortedDatasetMetas(filterVisible);
-  let i, ilen;
-
-  for (i = 0, ilen = metasets.length; i < ilen; ++i) {
-    keys.push(metasets[i].index);
-  }
-  return keys;
-}
-
-function applyStack(stack, value, dsIndex, options = {}) {
-  const keys = stack.keys;
-  const singleMode = options.mode === 'single';
-  let i, ilen, datasetIndex, otherValue;
-
+function applyStack(metasets, values, value, dsIndex, mode, isKeys) {
   if (value === null) {
     return;
   }
 
-  let found = false;
-  for (i = 0, ilen = keys.length; i < ilen; ++i) {
-    datasetIndex = +keys[i];
-    if (datasetIndex === dsIndex) {
-      found = true;
-      if (options.all) {
+  const singleMode = mode === 'single';
+  for (let i = 0, ilen = metasets.length; i < ilen; ++i) {
+    let idx;
+    if (isKeys) {
+      idx = +metasets[i];
+    } else {
+      const meta = metasets[i];
+      if (!meta.visible) {
         continue;
       }
-      break;
+      idx = meta.index;
     }
-    otherValue = stack.values[datasetIndex];
-    if (isFinite(otherValue) && (singleMode || (value === 0 || sign(value) === sign(otherValue)))) {
+    if (idx === dsIndex) {
+      return value;
+    }
+    const otherValue = values[idx];
+    if (isFinite(otherValue) && (singleMode || value === 0 || sign(value) === sign(otherValue))) {
       value += otherValue;
     }
   }
 
-  if (!found && !options.all) {
-    return 0;
-  }
-
-  return value;
+  return 0;
 }
 
 function convertObjectDataToArray(data, meta) {
@@ -133,41 +119,46 @@ function getUserBounds(scale) {
   };
 }
 
-function getOrCreateStack(stacks, stackKey, indexValue) {
-  const subStack = stacks[stackKey] || (stacks[stackKey] = {});
-  return subStack[indexValue] || (subStack[indexValue] = {});
-}
-
-function getLastIndexInStack(stack, vScale, positive, type) {
-  for (const meta of vScale.getMatchingVisibleMetas(type).reverse()) {
-    const value = stack[meta.index];
-    if ((positive && value > 0) || (!positive && value < 0)) {
-      return meta.index;
+function updateTopBottom(stack, metas) {
+  let top = null;
+  let bottom = null;
+  for (let j = metas.length - 1; j >= 0 && (top === null || bottom === null); --j) {
+    const idx = metas[j].index;
+    const value = stack[idx];
+    if (top === null && value > 0) {
+      top = idx;
+    }
+    if (bottom === null && value < 0) {
+      bottom = idx;
     }
   }
-
-  return null;
+  stack._top = top;
+  stack._bottom = bottom;
 }
 
 function updateStacks(controller, parsed) {
   const {chart, _cachedMeta: meta} = controller;
   const stacks = chart._stacks || (chart._stacks = {}); // map structure is {stackKey: {datasetIndex: value}}
+  const ilen = parsed.length;
+  if (!ilen) {
+    return;
+  }
+
   const {iScale, vScale, index: datasetIndex} = meta;
   const iAxis = iScale.axis;
   const vAxis = vScale.axis;
   const key = getStackKey(iScale, vScale, meta);
-  const ilen = parsed.length;
-  let stack;
+  const subStack = stacks[key] || (stacks[key] = {});
+  const metas = vScale.getMatchingVisibleMetas(meta.type);
 
   for (let i = 0; i < ilen; ++i) {
     const item = parsed[i];
     const {[iAxis]: index, [vAxis]: value} = item;
     const itemStacks = item._stacks || (item._stacks = {});
-    stack = itemStacks[vAxis] = getOrCreateStack(stacks, key, index);
+    const stack = itemStacks[vAxis] = subStack[index] || (subStack[index] = {});
     stack[datasetIndex] = value;
 
-    stack._top = getLastIndexInStack(stack, vScale, true, meta.type);
-    stack._bottom = getLastIndexInStack(stack, vScale, false, meta.type);
+    updateTopBottom(stack, metas);
 
     const visualValues = stack._visualValues || (stack._visualValues = {});
     visualValues[datasetIndex] = value;
@@ -265,7 +256,7 @@ function isNotInOrder(cur, prev, iAxis) {
 const isDirectUpdateMode = (mode) => mode === 'reset' || mode === 'none';
 const cloneIfNotShared = (cached, shared) => shared ? cached : Object.assign({}, cached);
 const createStack = (canStack, meta, chart) => canStack && !meta.hidden && meta._stacked
-  && {keys: getSortedDatasetIndices(chart, true), values: null};
+  && {keys: chart._getSortedDatasetMetas(true).map(m => m.index), values: null};
 const isFiniteNum = (v) => v > -Infinity && v < Infinity;
 const hasBounds = (min, max) => min > -Infinity || max < Infinity;
 const isDefaultUnstacked = (c, sorted, stack, proto) => !sorted && !stack && c.updateRangeFromParsed === proto;
@@ -710,14 +701,8 @@ export default class DatasetController {
 	 * @protected
 	 */
   applyStack(scale, parsed, mode) {
-    const chart = this.chart;
-    const meta = this._cachedMeta;
-    const value = parsed[scale.axis];
-    const stack = {
-      keys: getSortedDatasetIndices(chart, true),
-      values: parsed._stacks[scale.axis]._visualValues
-    };
-    return applyStack(stack, value, meta.index, {mode});
+    const axis = scale.axis;
+    return applyStack(this.chart._sortedMetasets, parsed._stacks[axis]._visualValues, parsed[axis], this._cachedMeta.index, mode);
   }
 
   /**
@@ -729,7 +714,7 @@ export default class DatasetController {
     const values = stack && parsed._stacks[scale.axis];
     if (stack && values) {
       stack.values = values;
-      value = applyStack(stack, parsedValue, this._cachedMeta.index);
+      value = applyStack(stack.keys, values, parsedValue, this._cachedMeta.index, undefined, true);
     }
     range.min = Math.min(range.min, value);
     range.max = Math.max(range.max, value);
