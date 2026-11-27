@@ -1,7 +1,7 @@
 import Animations, {_animationsNeedContext} from './core.animations.js';
 import defaults from './core.defaults.js';
 import {isArray, isFinite, isObject, valueOrDefault, resolveObjectKey, defined} from '../helpers/helpers.core.js';
-import {listenArrayEvents, unlistenArrayEvents} from '../helpers/helpers.collection.js';
+import {_lookupByKey, listenArrayEvents, unlistenArrayEvents} from '../helpers/helpers.collection.js';
 import {createContext, sign} from '../helpers/index.js';
 
 /**
@@ -242,6 +242,53 @@ const isDirectUpdateMode = (mode) => mode === 'reset' || mode === 'none';
 const cloneIfNotShared = (cached, shared) => shared ? cached : Object.assign({}, cached);
 const createStack = (canStack, meta, chart) => canStack && !meta.hidden && meta._stacked
   && {keys: getSortedDatasetIndices(chart, true), values: null};
+const isFiniteNum = (v) => v > -Infinity && v < Infinity;
+const hasBounds = (min, max) => min > -Infinity || max < Infinity;
+const isDefaultUnstacked = (c, sorted, stack, proto) => !sorted && !stack && c.updateRangeFromParsed === proto;
+
+function getSortedBounds(meta, sorted, otherScale, otherAxis, otherMin, otherMax) {
+  const _parsed = meta._parsed;
+  const ilen = _parsed.length;
+  if (sorted || !hasBounds(otherMin, otherMax) || !meta._sorted || otherScale !== meta.iScale || !ilen
+    || !isFinite(_parsed[0][otherAxis]) || !isFinite(_parsed[ilen - 1][otherAxis])) {
+    return [0, ilen];
+  }
+  return [
+    otherMin > -Infinity ? _lookupByKey(_parsed, otherAxis, otherMin).lo : 0,
+    otherMax < Infinity ? _lookupByKey(_parsed, otherAxis, otherMax, true).hi + 1 : ilen
+  ];
+}
+
+function getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin, otherMax) {
+  let min = Number.POSITIVE_INFINITY;
+  let max = Number.NEGATIVE_INFINITY;
+  const bounded = hasBounds(otherMin, otherMax);
+  for (let i = start; i < end; ++i) {
+    const parsed = _parsed[i];
+    if (bounded) {
+      const otherValue = parsed[otherAxis];
+      if (otherMin > otherValue || otherMax < otherValue) {
+        continue;
+      }
+    }
+    let val = parsed[scaleAxis];
+    if (typeof val !== 'number') {
+      if (!isFinite(val)) {
+        continue;
+      }
+      val = +val;
+    }
+    if (isFiniteNum(val)) {
+      if (val < min) {
+        min = val;
+      }
+      if (val > max) {
+        max = val;
+      }
+    }
+  }
+  return {min, max};
+}
 
 export default class DatasetController {
 
@@ -639,37 +686,42 @@ export default class DatasetController {
     const meta = this._cachedMeta;
     const _parsed = meta._parsed;
     const sorted = meta._sorted && scale === meta.iScale;
-    const ilen = _parsed.length;
     const otherScale = this._getOtherScale(scale);
     const stack = createStack(canStack, meta, this.chart);
-    const range = {min: Number.POSITIVE_INFINITY, max: Number.NEGATIVE_INFINITY};
     const {min: otherMin, max: otherMax} = getUserBounds(otherScale);
+    const scaleAxis = scale.axis;
+    const otherAxis = otherScale && otherScale.axis;
+    const [start, end] = getSortedBounds(meta, sorted, otherScale, otherAxis, otherMin, otherMax);
+
+    if (isDefaultUnstacked(this, sorted, stack, DatasetController.prototype.updateRangeFromParsed)) {
+      return getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin, otherMax);
+    }
+
+    const range = {min: Number.POSITIVE_INFINITY, max: Number.NEGATIVE_INFINITY};
     let i, parsed;
 
     function _skip() {
       parsed = _parsed[i];
-      const otherValue = parsed[otherScale.axis];
-      return !isFinite(parsed[scale.axis]) || otherMin > otherValue || otherMax < otherValue;
+      const otherValue = parsed[otherAxis];
+      return !isFinite(parsed[scaleAxis]) || otherMin > otherValue || otherMax < otherValue;
     }
 
-    for (i = 0; i < ilen; ++i) {
-      if (_skip()) {
-        continue;
-      }
-      this.updateRangeFromParsed(range, scale, parsed, stack);
-      if (sorted) {
-        // if the data is sorted, we don't need to check further from this end of array
-        break;
+    for (i = start; i < end; ++i) {
+      if (!_skip()) {
+        this.updateRangeFromParsed(range, scale, parsed, stack);
+        if (sorted) {
+          // if the data is sorted, we don't need to check further from this end of array
+          break;
+        }
       }
     }
     if (sorted) {
       // in the sorted case, find first non-skipped value from other end of array
-      for (i = ilen - 1; i >= 0; --i) {
-        if (_skip()) {
-          continue;
+      for (i = _parsed.length - 1; i >= 0; --i) {
+        if (!_skip()) {
+          this.updateRangeFromParsed(range, scale, parsed, stack);
+          break;
         }
-        this.updateRangeFromParsed(range, scale, parsed, stack);
-        break;
       }
     }
     return range;
