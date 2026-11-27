@@ -254,6 +254,114 @@ describe('Chart.controllers.scatter options and overflow behavior', function() {
       chart.update('none');
       expect(getRadii()).toEqual([9, 9, 9]);
     });
+
+    it('should color each scatter point independently with scriptable pointBackgroundColor/pointBorderColor across initial render, update(), and update("none")', function() {
+      const chart = window.acquireChart({
+        type: 'scatter',
+        data: {
+          datasets: [
+            {
+              label: 'Scriptable Color',
+              data: [
+                {x: 20, y: 2},
+                {x: 40, y: 8},
+                {x: 60, y: 5},
+                {x: 80, y: 3},
+              ],
+              pointRadius: 8,
+              pointBorderWidth: 2,
+              pointBackgroundColor: (ctx) => (ctx.raw.y >= 5 ? 'rgb(255, 0, 0)' : 'rgb(0, 0, 255)'),
+              pointBorderColor: (ctx) => (ctx.raw.y >= 5 ? 'rgb(128, 0, 0)' : 'rgb(0, 0, 128)'),
+            },
+            {
+              label: 'Static Sibling',
+              data: [
+                {x: 20, y: 9},
+                {x: 80, y: 1},
+              ],
+              pointRadius: 6,
+              pointBorderWidth: 2,
+              pointBackgroundColor: 'rgb(0, 180, 0)',
+              pointBorderColor: 'rgb(0, 90, 0)',
+            },
+          ],
+        },
+        options: {
+          scales: {
+            x: {type: 'linear', min: 0, max: 100},
+            y: {type: 'linear', min: 0, max: 10},
+          },
+        },
+      });
+
+      const ds0 = chart.data.datasets[0];
+      const meta0 = chart.getDatasetMeta(0);
+      const meta1 = chart.getDatasetMeta(1);
+
+      const getBg0 = () => meta0.data.map((pt) => pt.options.backgroundColor);
+      const getBorder0 = () => meta0.data.map((pt) => pt.options.borderColor);
+      const assertStaticSiblingIntact = () => {
+        for (const pt of meta1.data) {
+          expect(pt.options.backgroundColor).toBe('rgb(0, 180, 0)');
+          expect(pt.options.borderColor).toBe('rgb(0, 90, 0)');
+        }
+      };
+
+      expect(getBg0()).toEqual([
+        'rgb(0, 0, 255)',
+        'rgb(255, 0, 0)',
+        'rgb(255, 0, 0)',
+        'rgb(0, 0, 255)',
+      ]);
+      expect(getBorder0()).toEqual([
+        'rgb(0, 0, 128)',
+        'rgb(128, 0, 0)',
+        'rgb(128, 0, 0)',
+        'rgb(0, 0, 128)',
+      ]);
+      assertStaticSiblingIntact();
+
+      ds0.data[0].y = 7;
+      ds0.data[2].y = 1;
+      chart.update();
+      expect(getBg0()).toEqual([
+        'rgb(255, 0, 0)',
+        'rgb(255, 0, 0)',
+        'rgb(0, 0, 255)',
+        'rgb(0, 0, 255)',
+      ]);
+      expect(getBorder0()).toEqual([
+        'rgb(128, 0, 0)',
+        'rgb(128, 0, 0)',
+        'rgb(0, 0, 128)',
+        'rgb(0, 0, 128)',
+      ]);
+      assertStaticSiblingIntact();
+
+      ds0.data[0].y = 2;
+      ds0.data[3].y = 9;
+      chart.update('none');
+      expect(getBg0()).toEqual([
+        'rgb(0, 0, 255)',
+        'rgb(255, 0, 0)',
+        'rgb(0, 0, 255)',
+        'rgb(255, 0, 0)',
+      ]);
+      expect(getBorder0()).toEqual([
+        'rgb(0, 0, 128)',
+        'rgb(128, 0, 0)',
+        'rgb(0, 0, 128)',
+        'rgb(128, 0, 0)',
+      ]);
+      assertStaticSiblingIntact();
+
+      const bluePixel = chart.ctx.getImageData(Math.round(meta0.data[0].x), Math.round(meta0.data[0].y), 1, 1).data;
+      const redPixel = chart.ctx.getImageData(Math.round(meta0.data[1].x), Math.round(meta0.data[1].y), 1, 1).data;
+      expect(bluePixel[2]).toBeGreaterThan(200);
+      expect(bluePixel[0]).toBeLessThan(50);
+      expect(redPixel[0]).toBeGreaterThan(200);
+      expect(redPixel[2]).toBeLessThan(50);
+    });
   });
 
   describe('getMaxOverflow()', function() {
