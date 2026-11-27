@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Chart.js Visual Regression Samples</title>
+	<style>
+		* {
+			box-sizing: border-box;
+		}
+		html, body {
+			margin: 0;
+			padding: 0;
+			background: #f8fafc;
+			color: #0f172a;
+			font-family: Arial, sans-serif;
+		}
+		.page {
+			width: 1200px;
+			margin: 0;
+			padding: 20px;
+		}
+		.header {
+			margin: 0 0 16px 0;
+			padding-bottom: 10px;
+			border-bottom: 1px solid #cbd5e1;
+			display: flex;
+			justify-content: space-between;
+			align-items: baseline;
+		}
+		.header h1 {
+			margin: 0;
+			font-size: 18px;
+			font-weight: 700;
+		}
+		.header .subtitle {
+			font-size: 12px;
+			color: #475569;
+		}
+		.grid {
+			display: grid;
+			grid-template-columns: repeat(2, 570px);
+			gap: 20px;
+		}
+		.card {
+			background: #ffffff;
+			border: 1px solid #cbd5e1;
+			border-radius: 6px;
+			padding: 12px 14px 14px 14px;
+		}
+		.card h2 {
+			margin: 0 0 8px 0;
+			font-size: 13px;
+			font-weight: 700;
+			color: #1e293b;
+		}
+		.card canvas {
+			display: block;
+			background: #ffffff;
+		}
+	</style>
+</head>
+<body>
+	<div class="page">
+		<div class="header">
+			<h1>Chart.js Deterministic Visual Regression Gallery</h1>
+			<span class="subtitle">Fixed DPR=1 &middot; Animation Off &middot; Seeded Data</span>
+		</div>
+		<div class="grid" id="gallery"></div>
+	</div>
+	<script src="/dist/chart.umd.min.js"></script>
+	<script>
+		(function() {
+			window.Chart.defaults.font.family = 'Arial, sans-serif';
+			window.Chart.defaults.font.size = 11;
+			window.Chart.defaults.locale = 'en-US';
+			window.Chart.defaults.animation = false;
+
+			const gallery = document.getElementById('gallery');
+			const charts = [];
+
+			function createRng(seed) {
+				let state = seed >>> 0;
+				return function next() {
+					state = (state + 0x6D2B79F5) >>> 0;
+					let t = Math.imul(state ^ (state >>> 15), 1 | state);
+					t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+					return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+				};
+			}
+
+			function generateLineSeries(count, seed) {
+				const rng = createRng(seed);
+				const data = new Array(count);
+				const inv = 1 / Math.max(1, count);
+				for (let i = 0; i < count; i++) {
+					const t = i * inv;
+					const base = Math.sin(t * Math.PI * 14) * 45 + Math.cos(t * Math.PI * 53) * 18;
+					const spike = (i % 1451 === 0) ? (rng() - 0.5) * 110 : 0;
+					const noise = (rng() - 0.5) * 14;
+					data[i] = {
+						x: i,
+						y: Math.round((base + spike + noise) * 100) / 100,
+					};
+				}
+				return data;
+			}
+
+			function generateScatterSeries(count, seed) {
+				const rng = createRng(seed);
+				const centers = [
+					{x: 170, y: 240, sx: 95, sy: 85},
+					{x: 410, y: 710, sx: 130, sy: 105},
+					{x: 560, y: 390, sx: 145, sy: 120},
+					{x: 790, y: 680, sx: 100, sy: 95},
+					{x: 840, y: 210, sx: 90, sy: 90},
+				];
+				const data = new Array(count);
+				for (let i = 0; i < count; i++) {
+					const c = centers[i % centers.length];
+					const gx = (rng() + rng() + rng() - 1.5) * c.sx;
+					const gy = (rng() + rng() + rng() - 1.5) * c.sy;
+					data[i] = {
+						x: Math.round((c.x + gx) * 100) / 100,
+						y: Math.round((c.y + gy) * 100) / 100,
+					};
+				}
+				data.sort((a, b) => a.x - b.x);
+				return data;
+			}
+
+			function addCard(title, config) {
+				const card = document.createElement('section');
+				card.className = 'card';
+				const heading = document.createElement('h2');
+				heading.textContent = title;
+				const canvas = document.createElement('canvas');
+				canvas.width = 540;
+				canvas.height = 240;
+				card.appendChild(heading);
+				card.appendChild(canvas);
+				gallery.appendChild(card);
+
+				config.options = Object.assign({
+					responsive: false,
+					maintainAspectRatio: false,
+					devicePixelRatio: 1,
+					animation: false,
+				}, config.options || {});
+
+				const chart = new window.Chart(canvas, config);
+				charts.push(chart);
+				return chart;
+			}
+
+			// 1. 100k Line (normalized)
+			addCard('1. 100k Line (parsing: false, normalized: true)', {
+				type: 'line',
+				data: {
+					datasets: [{
+						label: '100k Raw Signal',
+						data: generateLineSeries(100000, 101),
+						borderColor: '#2563eb',
+						borderWidth: 1,
+						pointRadius: 0,
+						tension: 0,
+					}],
+				},
+				options: {
+					parsing: false,
+					normalized: true,
+					plugins: {decimation: {enabled: false}},
+					scales: {
+						x: {type: 'linear', ticks: {maxTicksLimit: 6}},
+						y: {type: 'linear', ticks: {maxTicksLimit: 6}},
+					},
+				},
+			});
+
+			// 2. 200k LTTB Decimation
+			const lttbChart = addCard('2. 200k Line + LTTB Decimation (samples: 360)', {
+				type: 'line',
+				data: {
+					datasets: [{
+						label: '200k LTTB',
+						data: generateLineSeries(200000, 202),
+						borderColor: '#059669',
+						borderWidth: 1.25,
+						pointRadius: 0,
+						tension: 0,
+					}],
+				},
+				options: {
+					parsing: false,
+					normalized: true,
+					plugins: {
+						decimation: {enabled: true, algorithm: 'lttb', samples: 360},
+					},
+					scales: {
+						x: {type: 'linear', ticks: {maxTicksLimit: 6}},
+						y: {type: 'linear', ticks: {maxTicksLimit: 6}},
+					},
+				},
+			});
+
+			// 3. 200k Min-Max Decimation
+			const minMaxChart = addCard('3. 200k Line + Min-Max Decimation', {
+				type: 'line',
+				data: {
+					datasets: [{
+						label: '200k Min-Max',
+						data: generateLineSeries(200000, 202),
+						borderColor: '#d97706',
+						borderWidth: 1,
+						pointRadius: 0,
+						tension: 0,
+					}],
+				},
+				options: {
+					parsing: false,
+					normalized: true,
+					plugins: {
+						decimation: {enabled: true, algorithm: 'min-max'},
+					},
+					scales: {
+						x: {type: 'linear', ticks: {maxTicksLimit: 6}},
+						y: {type: 'linear', ticks: {maxTicksLimit: 6}},
+					},
+				},
+			});
+
+			// 4. 50k Scatter
+			addCard('4. 50k Scatter (5 Seeded Clusters)', {
+				type: 'scatter',
+				data: {
+					datasets: [{
+						label: '50k Points',
+						data: generateScatterSeries(50000, 303),
+						backgroundColor: 'rgba(124, 58, 237, 0.35)',
+						borderWidth: 0,
+						pointRadius: 1.5,
+						showLine: false,
+					}],
+				},
+				options: {
+					parsing: false,
+					normalized: true,
+					scales: {
+						x: {type: 'linear', min: 0, max: 1000, ticks: {maxTicksLimit: 6}},
+						y: {type: 'linear', min: 0, max: 1000, ticks: {maxTicksLimit: 6}},
+					},
+				},
+			});
+
+			// 5. Edge Cases: NaN, null gaps & duplicate X
+			addCard('5. Edge Line: NaN, null Gaps & Duplicate X', {
+				type: 'line',
+				data: {
+					datasets: [
+						{
+							label: 'Gaps Broken (spanGaps: false)',
+							data: [
+								{x: 0, y: 12},
+								{x: 1, y: 28},
+								{x: 2, y: NaN},
+								{x: 3, y: 42},
+								{x: 3, y: 18},
+								{x: 3, y: 54},
+								{x: 4, y: 36},
+								{x: 5, y: null},
+								{x: 6, y: 24},
+								{x: 7, y: 48},
+								{x: 7, y: 10},
+								{x: 8, y: 30},
+								{x: 9, y: undefined},
+								{x: 10, y: 44},
+							],
+							borderColor: '#dc2626',
+							backgroundColor: '#dc2626',
+							borderWidth: 2,
+							pointRadius: 3.5,
+							spanGaps: false,
+						},
+						{
+							label: 'Bridged (spanGaps: true)',
+							data: [
+								{x: 0, y: -10},
+								{x: 1, y: 5},
+								{x: 2, y: null},
+								{x: 3, y: -15},
+								{x: 4, y: NaN},
+								{x: 5, y: 15},
+								{x: 6, y: 0},
+								{x: 7, y: null},
+								{x: 8, y: 22},
+								{x: 9, y: 12},
+								{x: 10, y: -4},
+							],
+							borderColor: '#0284c7',
+							backgroundColor: '#0284c7',
+							borderDash: [5, 3],
+							borderWidth: 2,
+							pointRadius: 3,
+							spanGaps: true,
+						},
+					],
+				},
+				options: {
+					scales: {
+						x: {type: 'linear', ticks: {stepSize: 1}},
+						y: {type: 'linear', suggestedMin: -25, suggestedMax: 65},
+					},
+				},
+			});
+
+			// 6. Stacked Bar + Stacked Line Combo
+			addCard('6. Stacked Bar + Line Combo (Pos/Neg Values)', {
+				type: 'bar',
+				data: {
+					labels: ['Q1', 'Q2', 'Q3', 'Q4', 'Q5', 'Q6', 'Q7', 'Q8'],
+					datasets: [
+						{
+							type: 'bar',
+							label: 'Core',
+							data: [30, 45, -15, 50, 38, 62, -20, 48],
+							backgroundColor: 'rgba(37, 99, 235, 0.75)',
+							stack: 'bars',
+						},
+						{
+							type: 'bar',
+							label: 'Add-on',
+							data: [18, 22, -10, 26, 15, 29, 14, 21],
+							backgroundColor: 'rgba(16, 185, 129, 0.75)',
+							stack: 'bars',
+						},
+						{
+							type: 'line',
+							label: 'Net Trend',
+							data: [48, 67, -25, 76, 53, 91, -6, 69],
+							borderColor: '#ea580c',
+							backgroundColor: '#ea580c',
+							borderWidth: 2,
+							pointRadius: 3.5,
+							tension: 0.2,
+							yAxisID: 'y',
+						},
+					],
+				},
+				options: {
+					scales: {
+						x: {stacked: true},
+						y: {stacked: true, ticks: {maxTicksLimit: 7}},
+					},
+				},
+			});
+
+			// 7. Logarithmic Scale
+			addCard('7. Logarithmic Scale (0.01 to 1,000,000 + Invalid Zero)', {
+				type: 'line',
+				data: {
+					labels: ['T0', 'T1', 'T2', 'T3', 'T4', 'T5', 'T6', 'T7', 'T8', 'T9'],
+					datasets: [
+						{
+							label: 'Exponential Growth',
+							data: [0.01, 0.1, 1, 10, 100, 1000, 10000, 100000, 1000000, 250000],
+							borderColor: '#7c3aed',
+							backgroundColor: '#7c3aed',
+							borderWidth: 2,
+							pointRadius: 3.5,
+						},
+						{
+							label: 'With Zero/Neg Skip',
+							data: [0.5, 4, 0, -5, 80, 600, 5000, 42000, 0.2, 3200],
+							borderColor: '#0d9488',
+							backgroundColor: '#0d9488',
+							borderWidth: 2,
+							pointRadius: 3.5,
+							spanGaps: false,
+						},
+					],
+				},
+				options: {
+					scales: {
+						y: {
+							type: 'logarithmic',
+							min: 0.01,
+							max: 1000000,
+						},
+					},
+				},
+			});
+
+			// 8. Empty Dataset & Extreme Magnitudes Edge
+			addCard('8. Edge Cases: Empty Dataset + Extreme Magnitudes', {
+				type: 'line',
+				data: {
+					datasets: [
+						{
+							label: 'Empty Series',
+							data: [],
+							borderColor: '#94a3b8',
+							borderWidth: 2,
+						},
+						{
+							label: 'Single Point',
+							data: [{x: 5, y: 2.5e7}],
+							borderColor: '#db2777',
+							backgroundColor: '#db2777',
+							pointRadius: 5,
+						},
+						{
+							label: 'Extreme Range (-1e8..1e8)',
+							data: [
+								{x: 0, y: -1e8},
+								{x: 2, y: -2.5e7},
+								{x: 4, y: 0},
+								{x: 6, y: 4.5e7},
+								{x: 8, y: 1e8},
+								{x: 10, y: -6e7},
+							],
+							borderColor: '#1d4ed8',
+							backgroundColor: '#1d4ed8',
+							borderWidth: 2,
+							pointRadius: 3.5,
+						},
+					],
+				},
+				options: {
+					scales: {
+						x: {type: 'linear', min: 0, max: 10},
+						y: {type: 'linear', ticks: {maxTicksLimit: 6}},
+					},
+				},
+			});
+
+			requestAnimationFrame(() => {
+				requestAnimationFrame(() => {
+					window.__samplesMeta = {
+						chartVersion: window.Chart.version,
+						chartCount: charts.length,
+						lttbRenderedPoints: lttbChart.data.datasets[0].data.length,
+						minMaxRenderedPoints: minMaxChart.data.datasets[0].data.length,
+					};
+					window.__samplesReady = true;
+				});
+			});
+		})();
+	</script>
+</body>
+</html>

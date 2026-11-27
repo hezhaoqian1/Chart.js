@@ -1,0 +1,881 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<title>Chart.js Real Browser Benchmark Harness</title>
+	<style>
+		* {
+			box-sizing: border-box;
+		}
+		html, body {
+			margin: 0;
+			padding: 0;
+			background: #ffffff;
+			color: #111827;
+			font-family: Arial, sans-serif;
+		}
+		#stage-wrapper {
+			padding: 16px;
+		}
+		#stage {
+			width: 960px;
+			height: 420px;
+			position: relative;
+			background: #ffffff;
+		}
+		canvas {
+			display: block;
+		}
+	</style>
+</head>
+<body>
+	<div id="stage-wrapper">
+		<div id="stage"></div>
+	</div>
+	<script src="/dist/chart.umd.min.js"></script>
+	<script>
+		(function() {
+			const stage = document.getElementById('stage');
+			const longTasks = [];
+			const dataCache = new Map();
+
+			let activeChart = null;
+			let activeProbe = null;
+
+			if (typeof PerformanceObserver === 'function') {
+				try {
+					const observer = new PerformanceObserver((list) => {
+						const entries = list.getEntries();
+						for (let i = 0; i < entries.length; i++) {
+							longTasks.push(entries[i].duration);
+						}
+					});
+					observer.observe({type: 'longtask', buffered: true});
+				} catch {
+					// Ignore if longtask entryType is not available.
+				}
+			}
+
+			function nextFrame() {
+				return new Promise((resolve) => {
+					requestAnimationFrame(() => resolve());
+				});
+			}
+
+			async function flushFrames(count = 2) {
+				for (let i = 0; i < count; i++) {
+					await nextFrame();
+				}
+			}
+
+			function createRng(seed) {
+				let state = seed >>> 0;
+				return function next() {
+					state = (state + 0x6D2B79F5) >>> 0;
+					let t = Math.imul(state ^ (state >>> 15), 1 | state);
+					t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+					return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+				};
+			}
+
+			function generateLineData(count, seed, gapEvery = 0) {
+				const rng = createRng(seed);
+				const data = new Array(count);
+				const inv = 1 / Math.max(1, count);
+				for (let i = 0; i < count; i++) {
+					const t = i * inv;
+					const wave = Math.sin(t * Math.PI * 18) * 50 + Math.cos(t * Math.PI * 73) * 20;
+					const spike = (i % 1009 === 0) ? (rng() - 0.5) * 140 : 0;
+					const noise = (rng() - 0.5) * 18;
+					const isGap = gapEvery > 0 && i > 0 && i < count - 1 && (i % gapEvery === 0);
+					data[i] = {
+						x: i,
+						y: isGap ? null : Math.round((wave + spike + noise) * 100) / 100,
+					};
+				}
+				return data;
+			}
+
+			function generateScatterData(count, seed) {
+				const rng = createRng(seed);
+				const centers = [
+					{x: 180, y: 220, sx: 110, sy: 90},
+					{x: 420, y: 720, sx: 140, sy: 120},
+					{x: 560, y: 410, sx: 160, sy: 140},
+					{x: 780, y: 690, sx: 110, sy: 110},
+					{x: 840, y: 210, sx: 100, sy: 95},
+				];
+				const data = new Array(count);
+				for (let i = 0; i < count; i++) {
+					const c = centers[i % centers.length];
+					const gx = (rng() + rng() + rng() - 1.5) * c.sx;
+					const gy = (rng() + rng() + rng() - 1.5) * c.sy;
+					data[i] = {
+						x: Math.round((c.x + gx) * 100) / 100,
+						y: Math.round((c.y + gy) * 100) / 100,
+					};
+				}
+				data.sort((a, b) => a.x - b.x);
+				return data;
+			}
+
+			function prepareDataset(key, kind, count, seed, options = {}) {
+				const gapEvery = options && options.gapEvery ? options.gapEvery : 0;
+				const points = kind === 'scatter'
+					? generateScatterData(count, seed)
+					: generateLineData(count, seed, gapEvery);
+				dataCache.set(key, points);
+				return points.length;
+			}
+
+			function clearDatasets() {
+				destroyActiveChart();
+				dataCache.clear();
+			}
+
+			function createProbe() {
+				const probe = {
+					drawCount: 0,
+					awaitingHover: false,
+					hoverStart: null,
+					hoverDrawBefore: 0,
+					hoverResolve: null,
+					awaitingResize: false,
+					resizeStart: null,
+					resizeResolve: null,
+				};
+
+				const plugin = {
+					id: 'benchProbe',
+					beforeEvent(chart, args) {
+						if (probe.awaitingHover && args.event && args.event.type === 'mousemove') {
+							probe.hoverStart = performance.now();
+							probe.hoverDrawBefore = probe.drawCount;
+						}
+					},
+					afterEvent(chart, args) {
+						if (probe.awaitingHover && args.event && args.event.type === 'mousemove' && probe.hoverStart !== null) {
+							const start = probe.hoverStart;
+							const drawBefore = probe.hoverDrawBefore;
+							const resolve = probe.hoverResolve;
+							probe.awaitingHover = false;
+							probe.hoverStart = null;
+							probe.hoverResolve = null;
+							queueMicrotask(() => {
+								const elapsedMs = performance.now() - start;
+								const activeCount = chart.getActiveElements().length;
+								const tooltipOpacity = chart.tooltip ? chart.tooltip.opacity : 0;
+								const drawDelta = probe.drawCount - drawBefore;
+								resolve({elapsedMs, activeCount, tooltipOpacity, drawDelta});
+							});
+						}
+					},
+					resize() {
+						if (probe.awaitingResize) {
+							probe.resizeStart = performance.now();
+						}
+					},
+					afterDraw(chart) {
+						probe.drawCount++;
+						if (probe.awaitingResize && probe.resizeStart !== null) {
+							const elapsedMs = performance.now() - probe.resizeStart;
+							const resolve = probe.resizeResolve;
+							probe.awaitingResize = false;
+							probe.resizeStart = null;
+							probe.resizeResolve = null;
+							resolve({
+								elapsedMs,
+								width: chart.width,
+								height: chart.height,
+							});
+						}
+					},
+				};
+
+				return {probe, plugin};
+			}
+
+			function destroyActiveChart() {
+				if (activeChart) {
+					activeChart.destroy();
+					activeChart = null;
+				}
+				activeProbe = null;
+				stage.innerHTML = '';
+			}
+
+			function mountFreshCanvas(width, height, responsive) {
+				destroyActiveChart();
+				stage.style.width = `${width}px`;
+				stage.style.height = `${height}px`;
+				const canvas = document.createElement('canvas');
+				if (!responsive) {
+					canvas.width = width;
+					canvas.height = height;
+				}
+				stage.appendChild(canvas);
+				return canvas;
+			}
+
+			function buildChartConfig(spec, data, plugin, onAnimComplete) {
+				const isScatter = spec.chartType === 'scatter';
+				const decimationEnabled = Boolean(spec.decimation);
+				const dataset = {
+					label: spec.label || 'Series A',
+					data,
+					borderColor: '#2563eb',
+					backgroundColor: isScatter ? 'rgba(37, 99, 235, 0.55)' : 'rgba(37, 99, 235, 0.12)',
+					borderWidth: isScatter ? 0 : 1.25,
+					pointRadius: isScatter ? (spec.pointRadius || 2) : (spec.pointRadius || 0),
+					pointHitRadius: spec.pointHitRadius !== undefined ? spec.pointHitRadius : (isScatter ? 6 : 10),
+					pointHoverRadius: 4,
+					showLine: isScatter ? false : (spec.showLine !== false),
+					fill: false,
+					tension: 0,
+				};
+
+				const defaultInteraction = isScatter
+					? {mode: 'point', intersect: true}
+					: {mode: 'nearest', axis: 'x', intersect: false};
+
+				let animationOpt = false;
+				if (spec.animation && typeof spec.animation === 'object') {
+					animationOpt = Object.assign({}, spec.animation);
+					if (typeof onAnimComplete === 'function') {
+						animationOpt.onComplete = onAnimComplete;
+					}
+				}
+
+				const options = {
+					responsive: Boolean(spec.responsive),
+					maintainAspectRatio: false,
+					devicePixelRatio: 1,
+					animation: animationOpt,
+					transitions: spec.transitions,
+					parsing: spec.parsing !== false,
+					normalized: Boolean(spec.normalized),
+					spanGaps: Boolean(spec.spanGaps),
+					interaction: spec.interaction || defaultInteraction,
+					plugins: {
+						legend: {display: spec.showLegend !== false},
+						tooltip: {
+							enabled: true,
+							animation: false,
+						},
+						decimation: decimationEnabled
+							? {
+								enabled: true,
+								algorithm: spec.decimation.algorithm,
+								samples: spec.decimation.samples,
+								threshold: spec.decimation.threshold,
+							}
+							: {enabled: false},
+					},
+					scales: {
+						x: {
+							type: 'linear',
+							ticks: {maxTicksLimit: 10},
+						},
+						y: {
+							type: 'linear',
+							stacked: Boolean(spec.stacked),
+							ticks: {maxTicksLimit: 8},
+						},
+					},
+				};
+
+				return {
+					type: isScatter ? 'scatter' : 'line',
+					data: {datasets: [dataset]},
+					options,
+					plugins: [plugin],
+				};
+			}
+
+			async function createChart(spec) {
+				const width = spec.width || 960;
+				const height = spec.height || 420;
+				const responsive = Boolean(spec.responsive);
+				const data = dataCache.get(spec.dataKey);
+				if (!data) {
+					throw new Error(`Dataset not prepared: ${spec.dataKey}`);
+				}
+
+				const canvas = mountFreshCanvas(width, height, responsive);
+				const {probe, plugin} = createProbe();
+				const hasAnimation = Boolean(spec.animation && typeof spec.animation === 'object');
+				let resolveAnim = null;
+				const animPromise = hasAnimation
+					? new Promise((resolve) => {
+						resolveAnim = resolve;
+					})
+					: null;
+				const config = buildChartConfig(spec, data, plugin, () => {
+					if (resolveAnim) {
+						const fn = resolveAnim;
+						resolveAnim = null;
+						fn();
+					}
+				});
+
+				await nextFrame();
+				const t0 = performance.now();
+				const chart = new window.Chart(canvas, config);
+				if (animPromise) {
+					await animPromise;
+					await flushFrames(2);
+				}
+				const elapsedMs = performance.now() - t0;
+
+				if (probe.drawCount < 1) {
+					chart.destroy();
+					throw new Error('Chart did not render initial frame during creation');
+				}
+
+				activeChart = chart;
+				activeProbe = probe;
+
+				const ds = chart.data.datasets[0];
+				const renderedPoints = Array.isArray(ds.data) ? ds.data.length : 0;
+				const decimatedActive = Boolean(ds._decimated);
+
+				await nextFrame();
+				return {
+					elapsedMs,
+					drawCount: probe.drawCount,
+					renderedPoints,
+					decimatedActive,
+				};
+			}
+
+			async function updateNone() {
+				if (!activeChart || !activeProbe) {
+					throw new Error('No active chart for updateNone');
+				}
+				const beforeDraws = activeProbe.drawCount;
+				await nextFrame();
+				const t0 = performance.now();
+				activeChart.update('none');
+				const elapsedMs = performance.now() - t0;
+				if (activeProbe.drawCount <= beforeDraws) {
+					throw new Error('updateNone did not trigger a draw');
+				}
+				await nextFrame();
+				return {elapsedMs};
+			}
+
+			async function zoomPanUpdate(minX, maxX) {
+				if (!activeChart || !activeProbe) {
+					throw new Error('No active chart for zoomPanUpdate');
+				}
+				const beforeDraws = activeProbe.drawCount;
+				await nextFrame();
+				const t0 = performance.now();
+				activeChart.options.scales.x.min = minX;
+				activeChart.options.scales.x.max = maxX;
+				activeChart.update('none');
+				const elapsedMs = performance.now() - t0;
+				if (activeProbe.drawCount <= beforeDraws) {
+					throw new Error('zoomPanUpdate did not trigger a draw');
+				}
+				const ds = activeChart.data.datasets[0];
+				const renderedPoints = Array.isArray(ds.data) ? ds.data.length : 0;
+				await nextFrame();
+				return {elapsedMs, renderedPoints};
+			}
+
+			async function resetZoom() {
+				if (!activeChart || !activeProbe) {
+					throw new Error('No active chart for resetZoom');
+				}
+				const beforeDraws = activeProbe.drawCount;
+				activeChart.options.scales.x.min = undefined;
+				activeChart.options.scales.x.max = undefined;
+				activeChart.update('none');
+				if (activeProbe.drawCount <= beforeDraws) {
+					throw new Error('resetZoom did not trigger a draw');
+				}
+				await flushFrames(2);
+				const ds = activeChart.data.datasets[0];
+				return {
+					renderedPoints: Array.isArray(ds.data) ? ds.data.length : 0,
+				};
+			}
+
+			async function hoverOnce(clientX, clientY) {
+				if (!activeChart || !activeProbe) {
+					throw new Error('No active chart for hover');
+				}
+				const probe = activeProbe;
+				const canvas = activeChart.canvas;
+				const resultPromise = new Promise((resolve, reject) => {
+					const timer = setTimeout(() => {
+						probe.awaitingHover = false;
+						probe.hoverStart = null;
+						probe.hoverResolve = null;
+						reject(new Error('Hover event timed out waiting for Chart.js handler'));
+					}, 15000);
+					probe.awaitingHover = true;
+					probe.hoverStart = null;
+					probe.hoverResolve = (payload) => {
+						clearTimeout(timer);
+						resolve(payload);
+					};
+				});
+
+				canvas.dispatchEvent(new MouseEvent('mousemove', {
+					bubbles: true,
+					cancelable: true,
+					clientX,
+					clientY,
+				}));
+
+				const res = await resultPromise;
+				await nextFrame();
+				return res;
+			}
+
+			async function runHoverSweep(positionsCount, warmupCount, sweepOptions = {}) {
+				if (!activeChart) {
+					throw new Error('No active chart for hover sweep');
+				}
+				const rect = activeChart.canvas.getBoundingClientRect();
+				const area = activeChart.chartArea;
+				const left = rect.left + area.left + 8;
+				const right = rect.left + area.right - 8;
+				const midY = rect.top + (area.top + area.bottom) * 0.5;
+				const targetPoints = Boolean(sweepOptions.targetPoints);
+
+				function resolveTarget(frac, index) {
+					if (targetPoints) {
+						const meta = activeChart.getDatasetMeta(0);
+						const elements = meta && meta.data ? meta.data : [];
+						if (elements.length > 0) {
+							const idx = Math.min(elements.length - 1, Math.max(0, Math.floor(frac * (elements.length - 1))));
+							const el = elements[idx];
+							if (el && Number.isFinite(el.x) && Number.isFinite(el.y)) {
+								return {
+									x: rect.left + el.x,
+									y: rect.top + el.y,
+								};
+							}
+						}
+					}
+					return {
+						x: left + (right - left) * frac,
+						y: midY + ((index % 3) - 1) * 14,
+					};
+				}
+
+				for (let w = 0; w < warmupCount; w++) {
+					const frac = (w + 1) / (warmupCount + 1);
+					const pt = resolveTarget(frac, w);
+					await hoverOnce(pt.x, pt.y);
+				}
+
+				const samples = [];
+				let activeHits = 0;
+				let tooltipVisible = 0;
+				let drawHits = 0;
+				for (let i = 0; i < positionsCount; i++) {
+					const frac = positionsCount === 1 ? 0.5 : (i + 0.5) / positionsCount;
+					const pt = resolveTarget(frac, i);
+					const res = await hoverOnce(pt.x, pt.y);
+					samples.push(res.elapsedMs);
+					if (res.activeCount > 0) {
+						activeHits++;
+					}
+					if (res.tooltipOpacity > 0) {
+						tooltipVisible++;
+					}
+					if (res.drawDelta > 0) {
+						drawHits++;
+					}
+				}
+
+				return {samples, activeHits, tooltipVisible, drawHits};
+			}
+
+			let streamingState = null;
+			let memorySourceData = null;
+
+			function countStackBuckets(chart) {
+				if (!chart || !chart._stacks) {
+					return 0;
+				}
+				let total = 0;
+				const keys = Object.keys(chart._stacks);
+				for (let i = 0; i < keys.length; i++) {
+					const sub = chart._stacks[keys[i]];
+					if (sub && typeof sub === 'object') {
+						total += Object.keys(sub).length;
+					}
+				}
+				return total;
+			}
+
+			async function setupStreamingSession(windowSize, warmupFrames, seed) {
+				const initialData = generateLineData(windowSize, seed);
+				const rng = createRng(seed + 99991);
+				let nextX = windowSize;
+
+				const canvas = mountFreshCanvas(960, 420, false);
+				const {probe, plugin} = createProbe();
+				const config = buildChartConfig({
+					chartType: 'line',
+					label: 'Streaming 20k',
+					parsing: false,
+					normalized: true,
+					responsive: false,
+				}, initialData, plugin);
+
+				await nextFrame();
+				activeChart = new window.Chart(canvas, config);
+				activeProbe = probe;
+				await nextFrame();
+
+				function preparePoint() {
+					const t = nextX / windowSize;
+					const y = Math.round((Math.sin(t * Math.PI * 12) * 50 + (rng() - 0.5) * 20) * 100) / 100;
+					const pt = {x: nextX, y};
+					nextX++;
+					return pt;
+				}
+
+				function applyPoint(pt) {
+					initialData.push(pt);
+					initialData.shift();
+				}
+
+				for (let w = 0; w < warmupFrames; w++) {
+					applyPoint(preparePoint());
+					activeChart.update('none');
+					await nextFrame();
+				}
+
+				streamingState = {
+					prepareNext: preparePoint,
+					applyNext: applyPoint,
+					probe,
+				};
+				await flushFrames(2);
+				return {ready: true};
+			}
+
+			async function setupStackedStreamingSession(pointsPerSeries, seriesCount, warmupFrames, seed) {
+				const rng = createRng(seed + 44449);
+				const datasets = [];
+				const colors = ['#2563eb', '#10b981', '#f59e0b'];
+
+				for (let s = 0; s < seriesCount; s++) {
+					const seriesData = new Array(pointsPerSeries);
+					for (let i = 0; i < pointsPerSeries; i++) {
+						const wave = Math.sin((i / pointsPerSeries) * Math.PI * (10 + s * 4)) * 20 + 30;
+						seriesData[i] = {
+							x: i,
+							y: Math.round((wave + rng() * 12) * 100) / 100,
+						};
+					}
+					datasets.push({
+						label: `Stacked ${s + 1}`,
+						data: seriesData,
+						borderColor: colors[s % colors.length],
+						backgroundColor: 'rgba(37, 99, 235, 0.12)',
+						borderWidth: 1.25,
+						pointRadius: 0,
+						fill: false,
+						tension: 0,
+					});
+				}
+
+				let nextX = pointsPerSeries;
+				const canvas = mountFreshCanvas(960, 420, false);
+				const {probe, plugin} = createProbe();
+				const config = {
+					type: 'line',
+					data: {datasets},
+					options: {
+						responsive: false,
+						maintainAspectRatio: false,
+						devicePixelRatio: 1,
+						animation: false,
+						parsing: true,
+						normalized: false,
+						plugins: {
+							legend: {display: true},
+							tooltip: {enabled: true, animation: false},
+							decimation: {enabled: false},
+						},
+						scales: {
+							x: {type: 'linear', ticks: {maxTicksLimit: 10}},
+							y: {type: 'linear', stacked: true, ticks: {maxTicksLimit: 8}},
+						},
+					},
+					plugins: [plugin],
+				};
+
+				await nextFrame();
+				activeChart = new window.Chart(canvas, config);
+				activeProbe = probe;
+				await nextFrame();
+
+				function prepareStacked() {
+					const xVal = nextX++;
+					const nextPoints = new Array(datasets.length);
+					for (let s = 0; s < datasets.length; s++) {
+						const y = Math.round((Math.sin((xVal / pointsPerSeries) * Math.PI * (10 + s * 4)) * 20 + 30 + rng() * 12) * 100) / 100;
+						nextPoints[s] = {x: xVal, y};
+					}
+					return nextPoints;
+				}
+
+				function applyStacked(nextPoints) {
+					for (let s = 0; s < datasets.length; s++) {
+						const arr = datasets[s].data;
+						arr.push(nextPoints[s]);
+						arr.shift();
+					}
+				}
+
+				for (let w = 0; w < warmupFrames; w++) {
+					applyStacked(prepareStacked());
+					activeChart.update('none');
+					await nextFrame();
+				}
+
+				streamingState = {
+					prepareNext: prepareStacked,
+					applyNext: applyStacked,
+					probe,
+				};
+				await flushFrames(2);
+				return {
+					ready: true,
+					stackBucketsBefore: countStackBuckets(activeChart),
+				};
+			}
+
+			async function runStreamingFrames(measuredFrames) {
+				if (!activeChart || !streamingState) {
+					throw new Error('Streaming session not initialized');
+				}
+				const {prepareNext, applyNext, probe} = streamingState;
+				resetLongTasks();
+				const frameTimes = [];
+
+				for (let i = 0; i < measuredFrames; i++) {
+					const prepared = prepareNext();
+					const beforeDraws = probe.drawCount;
+					const t0 = performance.now();
+					applyNext(prepared);
+					activeChart.update('none');
+					const elapsedMs = performance.now() - t0;
+					if (probe.drawCount <= beforeDraws) {
+						throw new Error('Streaming update did not draw');
+					}
+					frameTimes.push(elapsedMs);
+					await nextFrame();
+				}
+
+				await flushFrames(2);
+				return {
+					frameTimes,
+					longTasks: getLongTasksSummary(),
+					stackBucketsAfter: countStackBuckets(activeChart),
+				};
+			}
+
+			function teardownStreamingSession() {
+				streamingState = null;
+				destroyActiveChart();
+			}
+
+			function prepareMemorySourceData(pointCount, seed) {
+				memorySourceData = generateLineData(pointCount, seed);
+				return memorySourceData.length;
+			}
+
+			function clearMemorySourceData() {
+				destroyActiveChart();
+				memorySourceData = null;
+			}
+
+			function getMemoryArrayListenersCount() {
+				if (!memorySourceData || !memorySourceData._chartjs || !Array.isArray(memorySourceData._chartjs.listeners)) {
+					return 0;
+				}
+				return memorySourceData._chartjs.listeners.length;
+			}
+
+			async function runMemoryCycle(mode) {
+				if (!memorySourceData) {
+					throw new Error('Memory source data not prepared');
+				}
+				const canvas = mountFreshCanvas(800, 360, true);
+				const {probe, plugin} = createProbe();
+				const config = buildChartConfig({
+					chartType: 'line',
+					label: mode === 'spa-clear' ? 'SPA Unmount Lifecycle' : 'Normal Lifecycle',
+					parsing: true,
+					normalized: false,
+					responsive: true,
+					showLegend: true,
+				}, memorySourceData, plugin);
+
+				await nextFrame();
+				const tCreate0 = performance.now();
+				const chart = new window.Chart(canvas, config);
+				const createMs = performance.now() - tCreate0;
+				activeChart = chart;
+				activeProbe = probe;
+
+				const rect = canvas.getBoundingClientRect();
+				const area = chart.chartArea;
+				const cx = rect.left + (area.left + area.right) * 0.5;
+				const cy = rect.top + (area.top + area.bottom) * 0.5;
+				const hoverRes = await hoverOnce(cx, cy);
+				if (hoverRes.activeCount < 1) {
+					throw new Error('Memory lifecycle hover did not activate any element');
+				}
+
+				const tDestroy0 = performance.now();
+				if (mode === 'spa-clear') {
+					chart.data.datasets = [];
+				}
+				chart.destroy();
+				activeChart = null;
+				activeProbe = null;
+				canvas.remove();
+				stage.innerHTML = '';
+				const destroyMs = performance.now() - tDestroy0;
+
+				const elapsedMs = createMs + hoverRes.elapsedMs + destroyMs;
+				await nextFrame();
+				return {
+					elapsedMs,
+					createMs,
+					hoverMs: hoverRes.elapsedMs,
+					destroyMs,
+					hoverActive: hoverRes.activeCount,
+					arrayListenersCount: getMemoryArrayListenersCount(),
+				};
+			}
+
+			async function runResizeStress(pointCount, warmupCount, measuredCount, seed) {
+				const data = generateLineData(pointCount, seed);
+				const canvas = mountFreshCanvas(960, 420, true);
+				const {probe, plugin} = createProbe();
+				const config = buildChartConfig({
+					chartType: 'line',
+					label: 'Responsive Resize 20k',
+					parsing: false,
+					normalized: true,
+					responsive: true,
+				}, data, plugin);
+
+				await nextFrame();
+				activeChart = new window.Chart(canvas, config);
+				activeProbe = probe;
+				await flushFrames(2);
+
+				async function resizeTo(targetW, targetH) {
+					const resizePromise = new Promise((resolve, reject) => {
+						const timer = setTimeout(() => {
+							probe.awaitingResize = false;
+							probe.resizeStart = null;
+							probe.resizeResolve = null;
+							reject(new Error(`ResizeObserver timed out for ${targetW}x${targetH}`));
+						}, 10000);
+						probe.awaitingResize = true;
+						probe.resizeStart = null;
+						probe.resizeResolve = (payload) => {
+							clearTimeout(timer);
+							resolve(payload);
+						};
+					});
+
+					stage.style.width = `${targetW}px`;
+					stage.style.height = `${targetH}px`;
+					const result = await resizePromise;
+					if (Math.abs(result.width - targetW) > 2 || Math.abs(result.height - targetH) > 2) {
+						throw new Error(`Resize mismatch: expected ${targetW}x${targetH}, got ${result.width}x${result.height}`);
+					}
+					await nextFrame();
+					return result.elapsedMs;
+				}
+
+				const widths = [640, 1080, 480, 920, 760, 1140, 520, 860, 1020, 600];
+				const heights = [300, 480, 260, 420, 360, 500, 280, 400, 460, 340];
+
+				for (let w = 0; w < warmupCount; w++) {
+					const idx = w % widths.length;
+					await resizeTo(widths[idx] + 12, heights[idx] + 8);
+				}
+
+				resetLongTasks();
+				const samples = [];
+				for (let i = 0; i < measuredCount; i++) {
+					const idx = i % widths.length;
+					const stepShift = Math.floor(i / widths.length) * 19;
+					const tw = widths[idx] + stepShift;
+					const th = heights[idx] + (i % 2 === 0 ? 11 : -11);
+					const elapsedMs = await resizeTo(tw, th);
+					samples.push(elapsedMs);
+				}
+
+				await flushFrames(2);
+				destroyActiveChart();
+				return {
+					samples,
+					longTasks: getLongTasksSummary(),
+				};
+			}
+
+			function resetLongTasks() {
+				longTasks.length = 0;
+			}
+
+			function getLongTasksSummary() {
+				let totalMs = 0;
+				let maxMs = 0;
+				for (let i = 0; i < longTasks.length; i++) {
+					totalMs += longTasks[i];
+					if (longTasks[i] > maxMs) {
+						maxMs = longTasks[i];
+					}
+				}
+				return {
+					count: longTasks.length,
+					totalMs: Math.round(totalMs * 100) / 100,
+					maxMs: Math.round(maxMs * 100) / 100,
+				};
+			}
+
+			window.__bench = {
+				chartVersion: window.Chart ? window.Chart.version : 'unknown',
+				prepareDataset,
+				clearDatasets,
+				createChart,
+				destroyActiveChart,
+				updateNone,
+				zoomPanUpdate,
+				resetZoom,
+				runHoverSweep,
+				setupStreamingSession,
+				setupStackedStreamingSession,
+				runStreamingFrames,
+				teardownStreamingSession,
+				prepareMemorySourceData,
+				clearMemorySourceData,
+				runMemoryCycle,
+				runResizeStress,
+				resetLongTasks,
+				getLongTasks: async () => {
+					await flushFrames(2);
+					return getLongTasksSummary();
+				},
+			};
+		})();
+	</script>
+</body>
+</html>
