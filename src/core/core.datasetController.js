@@ -269,6 +269,36 @@ const createStack = (canStack, meta, chart) => canStack && !meta.hidden && meta.
 const isFiniteNum = (v) => v > -Infinity && v < Infinity;
 const hasBounds = (min, max) => min > -Infinity || max < Infinity;
 const isDefaultUnstacked = (c, sorted, stack, proto) => !sorted && !stack && c.updateRangeFromParsed === proto;
+const isSimpleKey = (k) => typeof k === 'string' && (/^[^.]*[^.\\]$/).test(k);
+const isLinearParse = (s) => s.parse && s.parse._lin === s.parse;
+const parseVal = (s, lin, v, i) => lin && typeof v === 'number' ? (isFiniteNum(v) ? v : null) : s.parse(v, i);
+
+function commitParsed(meta, parsed, start, count, replace, sorted) {
+  const _parsed = meta._parsed;
+  const iAxis = meta.iScale.axis;
+  let prev = start > 0 && _parsed[start - 1];
+  if (replace) {
+    meta._parsed = parsed;
+  } else if (_parsed.length < start + count) {
+    // Grow once, instead of on every assignment below
+    _parsed.length = start + count;
+  }
+  for (let i = 0; i < count; ++i) {
+    const cur = parsed[i];
+    if (!replace) {
+      _parsed[i + start] = cur;
+    } else if (!sorted) {
+      break;
+    }
+    if (sorted) {
+      if (isNotInOrder(cur, prev, iAxis)) {
+        sorted = false;
+      }
+      prev = cur;
+    }
+  }
+  meta._sorted = sorted;
+}
 
 function getFastPoints(controller, meta) {
   const opts = controller._sharedOptions;
@@ -549,12 +579,9 @@ export default class DatasetController {
 	 */
   parse(start, count) {
     const {_cachedMeta: meta, _data: data} = this;
-    const {iScale, _stacked} = meta;
-    const iAxis = iScale.axis;
-
-    let sorted = start === 0 && count === data.length ? true : meta._sorted;
-    let prev = start > 0 && meta._parsed[start - 1];
-    let i, cur, parsed;
+    const {_stacked} = meta;
+    const full = start === 0 && count === data.length;
+    let parsed;
 
     if (this._parsing === false) {
       meta._parsed = data;
@@ -568,22 +595,8 @@ export default class DatasetController {
       } else {
         parsed = this.parsePrimitiveData(meta, data, start, count);
       }
-
-      const _parsed = meta._parsed;
-      if (_parsed.length < start + count) {
-        // Grow once, instead of on every assignment below
-        _parsed.length = start + count;
-      }
-      for (i = 0; i < count; ++i) {
-        _parsed[i + start] = cur = parsed[i];
-        if (sorted) {
-          if (isNotInOrder(cur, prev, iAxis)) {
-            sorted = false;
-          }
-          prev = cur;
-        }
-      }
-      meta._sorted = sorted;
+      const replace = full && parsed.length === count && meta._parsed.length <= count && parsed !== data;
+      commitParsed(meta, parsed, start, count, replace, full || meta._sorted);
     }
 
     if (_stacked) {
@@ -608,15 +621,15 @@ export default class DatasetController {
     const vAxis = vScale.axis;
     const labels = iScale.getLabels();
     const singleScale = iScale === vScale;
+    const vLin = isLinearParse(vScale);
+    const xy = !singleScale && iAxis === 'x' && vAxis === 'y';
     const parsed = new Array(count);
-    let i, ilen, index;
 
-    for (i = 0, ilen = count; i < ilen; ++i) {
-      index = i + start;
-      parsed[i] = {
-        [iAxis]: singleScale || iScale.parse(labels[index], index),
-        [vAxis]: vScale.parse(data[index], index)
-      };
+    for (let i = 0; i < count; ++i) {
+      const index = i + start;
+      const iVal = singleScale || iScale.parse(labels[index], index);
+      const vVal = parseVal(vScale, vLin, data[index], index);
+      parsed[i] = xy ? {x: iVal, y: vVal} : {[iAxis]: iVal, [vAxis]: vVal};
     }
     return parsed;
   }
@@ -662,15 +675,18 @@ export default class DatasetController {
   parseObjectData(meta, data, start, count) {
     const {xScale, yScale} = meta;
     const {xAxisKey = 'x', yAxisKey = 'y'} = this._parsing;
+    const xSimple = isSimpleKey(xAxisKey);
+    const ySimple = isSimpleKey(yAxisKey);
+    const xLin = isLinearParse(xScale);
+    const yLin = isLinearParse(yScale);
     const parsed = new Array(count);
-    let i, ilen, index, item;
 
-    for (i = 0, ilen = count; i < ilen; ++i) {
-      index = i + start;
-      item = data[index];
+    for (let i = 0; i < count; ++i) {
+      const index = i + start;
+      const item = data[index];
       parsed[i] = {
-        x: xScale.parse(resolveObjectKey(item, xAxisKey), index),
-        y: yScale.parse(resolveObjectKey(item, yAxisKey), index)
+        x: parseVal(xScale, xLin, xSimple ? item && item[xAxisKey] : resolveObjectKey(item, xAxisKey), index),
+        y: parseVal(yScale, yLin, ySimple ? item && item[yAxisKey] : resolveObjectKey(item, yAxisKey), index)
       };
     }
     return parsed;

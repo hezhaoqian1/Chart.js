@@ -160,6 +160,7 @@ export default class LinearScaleBase extends Scale {
 
   constructor(cfg) {
     super(cfg);
+    markLinearParse();
 
     /** @type {number} */
     this.start = undefined;
@@ -173,10 +174,13 @@ export default class LinearScaleBase extends Scale {
   }
 
   parse(raw, index) { // eslint-disable-line no-unused-vars
+    if (typeof raw === 'number') {
+      return raw > -Infinity && raw < Infinity ? raw : null;
+    }
     if (isNullOrUndef(raw)) {
       return null;
     }
-    if ((typeof raw === 'number' || raw instanceof Number) && !isFinite(+raw)) {
+    if (raw instanceof Number && !isFinite(+raw)) {
       return null;
     }
 
@@ -314,5 +318,15 @@ export default class LinearScaleBase extends Scale {
 
   getLabelForValue(value) {
     return formatNumber(value, this.chart.options.locale, this.options.ticks.format);
+  }
+}
+
+/** @type {((raw: unknown, index?: number) => number | null) & {_lin?: unknown} | undefined} */
+let origParse = /* #__PURE__ */ (() => LinearScaleBase.prototype.parse)();
+
+function markLinearParse() {
+  if (origParse) {
+    origParse._lin = origParse;
+    origParse = undefined;
   }
 }
