@@ -173,9 +173,6 @@ class Chart {
     this._doResize = debounce(mode => this.update(mode), options.resizeDelay || 0);
     this._dataChanges = [];
 
-    // Add the chart instance to the global namespace
-    instances[this.id] = this;
-
     if (!context || !canvas) {
       // The given item is not a compatible context2d element, let's return before finalizing
       // the chart initialization but after setting basic chart / controller properties that
@@ -184,6 +181,9 @@ class Chart {
       console.error("Failed to create chart: can't acquire context from the given item");
       return;
     }
+
+    // Add the chart instance to the global namespace
+    instances[this.id] = this;
 
     animator.listen(this, 'complete', onAnimationsComplete);
     animator.listen(this, 'progress', onAnimationProgress);
@@ -933,9 +933,10 @@ class Chart {
     this.stop();
     animator.remove(this);
 
-    for (i = 0, ilen = this.data.datasets.length; i < ilen; ++i) {
+    for (i = 0, ilen = this._metasets.length; i < ilen; ++i) {
       this._destroyDatasetMeta(i);
     }
+    this._sortedMetasets = [];
   }
 
   destroy() {
@@ -954,6 +955,8 @@ class Chart {
       this.ctx = null;
     }
 
+    this._active = [];
+    this._lastEvent = undefined;
     delete instances[this.id];
 
     this.notifyPlugins('afterDestroy');
@@ -1038,6 +1041,7 @@ class Chart {
       this.attached = false;
 
       _remove('resize', listener);
+      _remove('detach', detached);
 
       // Stop animating and remove metasets, so when re-attached, the animations start from beginning.
       this._stop();
