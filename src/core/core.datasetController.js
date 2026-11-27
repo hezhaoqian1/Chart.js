@@ -205,33 +205,57 @@ function createDataContext(parent, index, element) {
   });
 }
 
+function isStackEmpty(stack) {
+  for (const key in stack) {
+    if (key.charCodeAt(0) !== 95 && Object.prototype.hasOwnProperty.call(stack, key)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function getSubStack(meta, iScale, vScale) {
+  const chart = meta.controller.chart;
+  const stacks = chart && chart._stacks;
+  return stacks && iScale && stacks[getStackKey(iScale, vScale, meta)];
+}
+
 function clearStacks(meta, items) {
   // Not using meta.index here, because it might be already updated if the dataset changed location
   const datasetIndex = meta.controller.index;
-  const axis = meta.vScale && meta.vScale.axis;
+  const vScale = meta.vScale;
+  const axis = vScale && vScale.axis;
   if (!axis) {
     return;
   }
 
+  const iScale = meta.iScale;
+  const subStack = getSubStack(meta, iScale, vScale);
   items = items || meta._parsed;
   // Indexed loop: `for...of` allocates an iterator result per item until optimized
   for (let i = 0, ilen = items.length; i < ilen; ++i) {
     const parsed = items[i];
     // An element inserted but not yet parsed has no entry and nothing to clear
-    if (parsed) {
-      clearItemStack(parsed._stacks, axis, datasetIndex);
+    const stack = parsed && clearItemStack(parsed._stacks, axis, datasetIndex);
+    if (stack && subStack && isStackEmpty(stack)) {
+      const index = parsed[iScale.axis];
+      if (subStack[index] === stack) {
+        delete subStack[index];
+      }
     }
   }
 }
 
 function clearItemStack(stacks, axis, datasetIndex) {
-  if (!stacks || stacks[axis] === undefined || stacks[axis][datasetIndex] === undefined) {
+  const stack = stacks && stacks[axis];
+  if (!stack || stack[datasetIndex] === undefined) {
     return;
   }
-  delete stacks[axis][datasetIndex];
-  if (stacks[axis]._visualValues !== undefined && stacks[axis]._visualValues[datasetIndex] !== undefined) {
-    delete stacks[axis]._visualValues[datasetIndex];
+  delete stack[datasetIndex];
+  if (stack._visualValues !== undefined && stack._visualValues[datasetIndex] !== undefined) {
+    delete stack._visualValues[datasetIndex];
   }
+  return stack;
 }
 
 function isNotInOrder(cur, prev, iAxis) {
