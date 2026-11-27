@@ -8,11 +8,13 @@ import type {
   PointOptions,
 } from '../types/index.js';
 
+const XY_PROPS: ['x', 'y'] = ['x', 'y'];
+
+const getXY = (el: PointElement, useFinalPosition?: boolean) => useFinalPosition && el.$animations ? el.getProps(XY_PROPS, true) : el;
+
 function inRange(el: PointElement, pos: number, axis: 'x' | 'y', useFinalPosition?: boolean) {
   const options = el.options;
-  const {[axis]: value} = el.getProps([axis], useFinalPosition);
-
-  return (Math.abs(pos - value) < options.radius + options.hitRadius);
+  return !!options && Math.abs(pos - getXY(el, useFinalPosition)[axis]) < options.radius + options.hitRadius;
 }
 
 export type PointProps = Point
@@ -61,8 +63,14 @@ export default class PointElement extends Element<PointProps, PointOptions & Poi
 
   inRange(mouseX: number, mouseY: number, useFinalPosition?: boolean) {
     const options = this.options;
-    const {x, y} = this.getProps(['x', 'y'], useFinalPosition);
-    return ((Math.pow(mouseX - x, 2) + Math.pow(mouseY - y, 2)) < Math.pow(options.hitRadius + options.radius, 2));
+    if (!options) {
+      return false;
+    }
+    const {x, y} = getXY(this, useFinalPosition);
+    const dx = mouseX - x;
+    const dy = mouseY - y;
+    const r = options.hitRadius + options.radius;
+    return dx * dx + dy * dy < r * r;
   }
 
   inXRange(mouseX: number, useFinalPosition?: boolean) {
@@ -74,7 +82,7 @@ export default class PointElement extends Element<PointProps, PointOptions & Poi
   }
 
   getCenterPoint(useFinalPosition?: boolean) {
-    const {x, y} = this.getProps(['x', 'y'], useFinalPosition);
+    const {x, y} = getXY(this, useFinalPosition);
     return {x, y};
   }
 

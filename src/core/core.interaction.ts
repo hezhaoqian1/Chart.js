@@ -1,7 +1,7 @@
 import {_lookupByKey, _rlookupByKey} from '../helpers/helpers.collection.js';
 import {getRelativePosition} from '../helpers/helpers.dom.js';
 import {_angleBetween, getAngleFromPoint} from '../helpers/helpers.math.js';
-import {_isPointInArea, isNullOrUndef} from '../helpers/index.js';
+import {_isPointInArea, isFinite, isNullOrUndef} from '../helpers/index.js';
 import type PrivateChart from './core.controller.js';
 import type Element from './core.element.js';
 import type {
@@ -21,56 +21,127 @@ type InteractionElement = Element & VisualElement & {skip?: boolean};
 /** The data elements, read by the lookup helpers through their axis keys. */
 type LookupTable = Record<string, number>[];
 
+type AxisScale = ChartMeta['iScale'] & {_reversePixels?: boolean};
+
+type InteractionController = ChartMeta['controller'] & {
+  _sharedOptions?: Record<string, number>;
+  _cachedDataOpts?: Record<string, Record<string, number>>;
+  dataElementType?: {id?: string};
+  options?: {barThickness?: unknown, skipNull?: boolean};
+};
+
+const abs = Math.abs;
+
+function getSortedScale(metaset: ChartMeta, position: Point): AxisScale | null {
+  const data = metaset.data as unknown as LookupTable;
+  const len = data.length;
+  const iScale = metaset.iScale as AxisScale;
+  const axis = iScale && iScale.axis;
+  return metaset._sorted && len && axis !== 'r'
+    && isFinite(position[axis]) && isFinite(data[0][axis]) && isFinite(data[len - 1][axis])
+    ? iScale : null;
+}
+
+function expand(data: LookupTable, key: string, idx: number, step: -1 | 1): number {
+  const end = step < 0 ? 0 : data.length - 1;
+  while (idx !== end && data[idx + step][key] === data[idx][key]) {
+    idx += step;
+  }
+  return idx;
+}
+
+function findDefined(metaset: ChartMeta, start: number, step: -1 | 1): number {
+  const ds = metaset.dataset;
+  if (ds && ds.options && ds.options.spanGaps) {
+    const parsed = metaset._parsed as Record<string, unknown>[];
+    const vAxis = metaset.vScale.axis;
+    for (let i = start, ilen = parsed.length; i >= 0 && i < ilen; i += step) {
+      if (!isNullOrUndef(parsed[i][vAxis])) {
+        return i;
+      }
+    }
+  }
+  return start;
+}
+
+function pointRange(o: Record<string, number> | undefined): number {
+  return o ? Math.max(abs(o.radius || 0), abs(o.hoverRadius || 0)) + abs(o.hitRadius || 0) : 0;
+}
+
+const isNonUniformBar = (o: InteractionController['options']) => !!(o && (o.barThickness === 'flex' || o.skipNull));
+
+function getSharedRange(c: InteractionController, el: InteractionElement, axis: 'x' | 'y', isXY: boolean): number {
+  if (!c._sharedOptions) {
+    return -1;
+  }
+  const id = c.dataElementType && c.dataElementType.id;
+  if (id === 'point') {
+    return Math.max(pointRange(c._sharedOptions), pointRange(c._cachedDataOpts && c._cachedDataOpts['point-active']));
+  }
+  const o = c.options;
+  if (isXY || (id === 'bar' && isNonUniformBar(o))) {
+    return -1;
+  }
+  const base = typeof el.getRange === 'function' ? el.getRange(axis) : 0;
+  return base > 0 ? base + 1e-6 : -1;
+}
+
 /**
  * Helper function to do binary search when possible
  * @param metaset - the dataset meta
  * @param axis - the axis mode. x|y|xy|r
- * @param value - the value to find
+ * @param position - the point to find, in relative coordinates
  * @param [intersect] - should the element intersect
+ * @param [useFinalPosition] - use the element's animation target instead of current position
  * @returns indices to search data array between
  */
-function binarySearch(metaset: ChartMeta, axis: string, value: number, intersect?: boolean): {lo: number, hi: number} {
-  const {controller, data, _sorted} = metaset;
-  const iScale = controller._cachedMeta.iScale as ChartMeta['iScale'] & {_reversePixels?: boolean};
-  const spanGaps = metaset.dataset ? metaset.dataset.options ? metaset.dataset.options.spanGaps : null : null;
+function binarySearch(
+  metaset: ChartMeta,
+  axis: string,
+  position: Point,
+  intersect?: boolean,
+  useFinalPosition?: boolean
+): {lo: number, hi: number} {
+  const data = metaset.data as unknown as LookupTable;
+  const iScale = getSortedScale(metaset, position);
+  if (iScale) {
+    const searchAxis = iScale.axis as 'x' | 'y';
+    const value = position[searchAxis];
+    const reverse = iScale._reversePixels;
 
-  if (iScale && axis === iScale.axis && axis !== 'r' && _sorted && data.length) {
-    const lookupMethod = iScale._reversePixels ? _rlookupByKey : _lookupByKey;
     if (!intersect) {
-      const result = lookupMethod(data as unknown as LookupTable, axis, value);
-      if (spanGaps) {
-        const {vScale} = controller._cachedMeta;
-        const {_parsed} = metaset as {_parsed: Record<string, unknown>[]};
-
-        const distanceToDefinedLo = (_parsed
-          .slice(0, result.lo + 1)
-          .reverse()
-          .findIndex(
-            point => !isNullOrUndef(point[vScale.axis])));
-        result.lo -= Math.max(0, distanceToDefinedLo);
-
-        const distanceToDefinedHi = (_parsed
-          .slice(result.hi)
-          .findIndex(
-            point => !isNullOrUndef(point[vScale.axis])));
-        result.hi += Math.max(0, distanceToDefinedHi);
+      if (axis === searchAxis) {
+        const {lo, hi} = (reverse ? _rlookupByKey : _lookupByKey)(data, searchAxis, value);
+        return {
+          lo: expand(data, searchAxis, findDefined(metaset, lo, -1), -1),
+          hi: expand(data, searchAxis, findDefined(metaset, hi, 1), 1)
+        };
       }
-      return result;
-    } else if ((controller as {_sharedOptions?: unknown})._sharedOptions) {
-      // _sharedOptions indicates that each element has equal options -> equal proportions
-      // So we can do a ranged binary search based on the range of first element and
-      // be confident to get the full range of indices that can intersect with the value.
-      const el = data[0] as InteractionElement;
-      const range = typeof el.getRange === 'function' && el.getRange(axis as 'x' | 'y');
-      if (range) {
-        const start = lookupMethod(data as unknown as LookupTable, axis, value - range);
-        const end = lookupMethod(data as unknown as LookupTable, axis, value + range);
-        return {lo: start.lo, hi: end.hi};
+    } else if (!useFinalPosition && (axis === searchAxis || axis === 'xy')) {
+      const range = getSharedRange(metaset.controller as InteractionController, data[0] as unknown as InteractionElement, searchAxis, axis === 'xy');
+      if (range >= 0) {
+        return reverse
+          ? {lo: expand(data, searchAxis, _rlookupByKey(data, searchAxis, value + range).lo, -1), hi: _rlookupByKey(data, searchAxis, value - range).hi}
+          : {lo: _lookupByKey(data, searchAxis, value - range).lo, hi: _lookupByKey(data, searchAxis, value + range, true).hi};
       }
     }
   }
-  // Default to all elements, when binary search can not be used.
   return {lo: 0, hi: data.length - 1};
+}
+
+function evaluateRange(
+  data: InteractionElement[],
+  datasetIndex: number,
+  lo: number,
+  hi: number,
+  handler: (element: Element & VisualElement, datasetIndex: number, index: number) => void
+): void {
+  for (let j = lo; j <= hi; ++j) {
+    const element = data[j];
+    if (!element.skip) {
+      handler(element, datasetIndex, j);
+    }
+  }
 }
 
 /**
@@ -80,42 +151,22 @@ function binarySearch(metaset: ChartMeta, axis: string, value: number, intersect
  * @param position - the point to be nearest to, in relative coordinates
  * @param handler - the callback to execute for each visible item
  * @param [intersect] - consider intersecting items
+ * @param [useFinalPosition] - use the element's animation target instead of current position
  */
 function evaluateInteractionItems(
   chart: Chart,
   axis: string,
   position: Point,
   handler: (element: Element & VisualElement, datasetIndex: number, index: number) => void,
-  intersect?: boolean
+  intersect?: boolean,
+  useFinalPosition?: boolean
 ): void {
   const metasets = chart.getSortedVisibleDatasetMetas() as ChartMeta[];
-  const value = position[axis];
   for (let i = 0, ilen = metasets.length; i < ilen; ++i) {
     const {index, data} = metasets[i];
-    const {lo, hi} = binarySearch(metasets[i], axis, value, intersect);
-    for (let j = lo; j <= hi; ++j) {
-      const element = data[j] as InteractionElement;
-      if (!element.skip) {
-        handler(element, index, j);
-      }
-    }
+    const {lo, hi} = binarySearch(metasets[i], axis, position, intersect, useFinalPosition);
+    evaluateRange(data as InteractionElement[], index, lo, hi, handler);
   }
-}
-
-/**
- * Get a distance metric function for two points based on the
- * axis mode setting
- * @param axis - the axis mode. x|y|xy|r
- */
-function getDistanceMetricForAxis(axis: string) {
-  const useX = axis.indexOf('x') !== -1;
-  const useY = axis.indexOf('y') !== -1;
-
-  return function(pt1: Point, pt2: Point) {
-    const deltaX = useX ? Math.abs(pt1.x - pt2.x) : 0;
-    const deltaY = useY ? Math.abs(pt1.y - pt2.y) : 0;
-    return Math.sqrt(Math.pow(deltaX, 2) + Math.pow(deltaY, 2));
-  };
 }
 
 /**
@@ -149,7 +200,7 @@ function getIntersectItems(
     }
   };
 
-  evaluateInteractionItems(chart, axis, position, evaluationFunc, true);
+  evaluateInteractionItems(chart, axis, position, evaluationFunc, true, useFinalPosition);
   return items;
 }
 
@@ -180,52 +231,43 @@ function getNearestRadialItems(chart: Chart, position: Point, axis: string, useF
   return items;
 }
 
-/**
- * Helper function to get the items nearest to the event position for a cartesian chart
- * @param chart - the chart to look at elements from
- * @param position - the point to be nearest to, in relative coordinates
- * @param axis - the axes along which to measure distance
- * @param [intersect] - if true, only consider items that intersect the position
- * @param [useFinalPosition] - use the element's animation target instead of current position
- * @param [includeInvisible] - include invisible points that are outside of the chart area
- * @return the nearest items
- */
-function getNearestCartesianItems(
-  chart: Chart,
+function searchNearestXY(
+  metaset: ChartMeta,
   position: Point,
-  axis: string,
-  intersect?: boolean,
-  useFinalPosition?: boolean,
-  includeInvisible?: boolean
-): InteractionItem[] {
-  let items: InteractionItem[] = [];
-  const distanceMetric = getDistanceMetricForAxis(axis);
-  let minDistance = Number.POSITIVE_INFINITY;
-
-  function evaluationFunc(element: InteractionElement, datasetIndex: number, index: number) {
-    const inRange = element.inRange(position.x, position.y, useFinalPosition);
-    if (intersect && !inRange) {
-      return;
-    }
-
-    const center = element.getCenterPoint(useFinalPosition);
-    const pointInArea = !!includeInvisible || chart.isPointInArea(center);
-    if (!pointInArea && !inRange) {
-      return;
-    }
-
-    const distance = distanceMetric(position, center);
-    if (distance < minDistance) {
-      items = [{element, datasetIndex, index}];
-      minDistance = distance;
-    } else if (distance === minDistance) {
-      // Can have multiple items at the same distance in which case we sort by size
-      items.push({element, datasetIndex, index});
-    }
+  getMinDist: () => number,
+  evaluate: (element: InteractionElement, datasetIndex: number, index: number) => void
+): void {
+  const {index, data} = metaset;
+  const iScale = getSortedScale(metaset, position);
+  const elType = (metaset.controller as InteractionController).dataElementType;
+  if (!iScale || !elType || elType.id !== 'point') {
+    evaluateRange(data as InteractionElement[], index, 0, data.length - 1, evaluate);
+    return;
   }
 
-  evaluateInteractionItems(chart, axis, position, evaluationFunc);
-  return items;
+  const axis = iScale.axis as 'x' | 'y';
+  const target = position[axis];
+  const {lo} = (iScale._reversePixels ? _rlookupByKey : _lookupByKey)(data as unknown as LookupTable, axis, target);
+  const len = data.length;
+  const step = (idx: number) => {
+    if (idx < 0 || idx >= len) {
+      return false;
+    }
+    const el = data[idx] as InteractionElement;
+    if (el.skip) {
+      return true;
+    }
+    if (abs(target - (el as unknown as Record<string, number>)[axis]) > getMinDist()) {
+      return false;
+    }
+    evaluate(el, index, idx);
+    return true;
+  };
+
+  for (let left = lo, right = lo + 1; left >= 0 || right < len;) {
+    left = step(left) ? left - 1 : -1;
+    right = step(right) ? right + 1 : len;
+  }
 }
 
 /**
@@ -249,10 +291,54 @@ function getNearestItems(
   if (!includeInvisible && !chart.isPointInArea(position)) {
     return [];
   }
+  if (axis === 'r' && !intersect) {
+    return getNearestRadialItems(chart, position, axis, useFinalPosition);
+  }
 
-  return axis === 'r' && !intersect
-    ? getNearestRadialItems(chart, position, axis, useFinalPosition)
-    : getNearestCartesianItems(chart, position, axis, intersect, useFinalPosition, includeInvisible);
+  let items: InteractionItem[] = [];
+  let minDistance = Infinity;
+  let dsStart = 0;
+  const useX = axis.indexOf('x') !== -1;
+  const useY = axis.indexOf('y') !== -1;
+
+  function evaluationFunc(element: InteractionElement, datasetIndex: number, index: number) {
+    const inRange = element.inRange(position.x, position.y, useFinalPosition);
+    if (intersect && !inRange) {
+      return;
+    }
+    const center = element.getCenterPoint(useFinalPosition);
+    if (!includeInvisible && !chart.isPointInArea(center) && !inRange) {
+      return;
+    }
+
+    const dx = useX ? position.x - center.x : 0;
+    const dy = useY ? position.y - center.y : 0;
+    const distance = Math.sqrt(dx * dx + dy * dy);
+    if (distance < minDistance) {
+      items = [{element, datasetIndex, index}];
+      minDistance = distance;
+      dsStart = 0;
+    } else if (distance === minDistance) {
+      // Can have multiple items at the same distance in which case we sort by size
+      items.push({element, datasetIndex, index});
+    }
+  }
+
+  if (axis !== 'xy' || intersect || useFinalPosition) {
+    evaluateInteractionItems(chart, axis, position, evaluationFunc, intersect, useFinalPosition);
+    return items;
+  }
+
+  const getMinDist = () => minDistance;
+  const metasets = chart.getSortedVisibleDatasetMetas() as ChartMeta[];
+  for (let i = 0, ilen = metasets.length; i < ilen; ++i) {
+    dsStart = items.length;
+    searchNearestXY(metasets[i], position, getMinDist, evaluationFunc);
+    if (items.length - dsStart > 1) {
+      items.push(...items.splice(dsStart).sort((a, b) => a.index - b.index));
+    }
+  }
+  return items;
 }
 
 /**
@@ -280,7 +366,7 @@ function getAxisItems(
       items.push({element, datasetIndex, index});
       intersectsItem = intersectsItem || element.inRange(position.x, position.y, useFinalPosition);
     }
-  });
+  }, true, useFinalPosition);
 
   // If we want to trigger on an intersect and we don't have any items
   // that intersect the position, return nothing

@@ -1,7 +1,7 @@
 import type {ChartMeta, PointElement} from '../types/index.js';
 
 import {_limitValue} from './helpers.math.js';
-import {_lookupByKey} from './helpers.collection.js';
+import {_lookupByKey, _rlookupByKey} from './helpers.collection.js';
 import {isNullOrUndef} from './helpers.core.js';
 
 export function fontString(pixelSize: number, fontStyle: string, fontFamily: string) {
@@ -84,6 +84,36 @@ export const _textX = (align: 'left' | 'right' | 'center', left: number, right: 
   return align === check ? right : align === 'center' ? (left + right) / 2 : left;
 };
 
+type LookupTable = Record<string, number>[];
+
+function findDefined(parsed: LookupTable, vAxis: string, start: number, step: -1 | 1, spanGaps: unknown): number {
+  if (spanGaps) {
+    for (let i = start, ilen = parsed.length; i >= 0 && i < ilen; i += step) {
+      if (!isNullOrUndef(parsed[i][vAxis])) {
+        return i;
+      }
+    }
+  }
+  return start;
+}
+
+type AxisScale = ChartMeta['iScale'] & {_reversePixels?: boolean};
+
+function lookupPoint(points: LookupTable, iScale: AxisScale, value: number, end?: boolean): number {
+  const axis = iScale.axis;
+  const reverse = iScale._reversePixels;
+  const pixel = iScale.getPixelForValue(value);
+  const res = reverse ? _rlookupByKey(points, axis, pixel) : _lookupByKey(points, axis, pixel, end);
+  if (end) {
+    return res.hi + 1;
+  }
+  let lo = res.lo;
+  while (reverse && lo > 0 && points[lo - 1][axis] === points[lo][axis]) {
+    lo--;
+  }
+  return lo;
+}
+
 /**
  * Return start and count of visible points.
  * @private
@@ -94,41 +124,26 @@ export function _getStartAndCountOfVisiblePoints(meta: ChartMeta<'line' | 'scatt
   let start = 0;
   let count = pointCount;
 
-  if (meta._sorted) {
+  if (meta._sorted && pointCount) {
     const {iScale, vScale, _parsed} = meta;
-    const spanGaps = meta.dataset ? meta.dataset.options ? meta.dataset.options.spanGaps : null : null;
+    const opts = (meta.dataset && meta.dataset.options)
+      || (meta.controller as {options?: {spanGaps?: boolean | number}}).options;
+    const spanGaps = opts && opts.spanGaps;
     const axis = iScale.axis;
+    const vAxis = vScale.axis;
     const {min, max, minDefined, maxDefined} = iScale.getUserBounds();
 
     if (minDefined) {
       start = Math.min(
-        // @ts-expect-error Need to type _parsed
-        _lookupByKey(_parsed, axis, min).lo,
-        // @ts-expect-error Need to fix types on _lookupByKey
-        animationsDisabled ? pointCount : _lookupByKey(points, axis, iScale.getPixelForValue(min)).lo);
-      if (spanGaps) {
-        const distanceToDefinedLo = (_parsed
-          .slice(0, start + 1)
-          .reverse()
-          .findIndex(
-            point => !isNullOrUndef(point[vScale.axis])));
-        start -= Math.max(0, distanceToDefinedLo);
-      }
-      start = _limitValue(start, 0, pointCount - 1);
+        _lookupByKey(_parsed as unknown as LookupTable, axis, min).lo,
+        animationsDisabled ? pointCount : lookupPoint(points as unknown as LookupTable, iScale as AxisScale, min));
+      start = _limitValue(findDefined(_parsed as unknown as LookupTable, vAxis, start, -1, spanGaps), 0, pointCount - 1);
     }
     if (maxDefined) {
       let end = Math.max(
-        // @ts-expect-error Need to type _parsed
-        _lookupByKey(_parsed, iScale.axis, max, true).hi + 1,
-        // @ts-expect-error Need to fix types on _lookupByKey
-        animationsDisabled ? 0 : _lookupByKey(points, axis, iScale.getPixelForValue(max), true).hi + 1);
-      if (spanGaps) {
-        const distanceToDefinedHi = (_parsed
-          .slice(end - 1)
-          .findIndex(
-            point => !isNullOrUndef(point[vScale.axis])));
-        end += Math.max(0, distanceToDefinedHi);
-      }
+        _lookupByKey(_parsed as unknown as LookupTable, axis, max, true).hi + 1,
+        animationsDisabled ? 0 : lookupPoint(points as unknown as LookupTable, iScale as AxisScale, max, true));
+      end = findDefined(_parsed as unknown as LookupTable, vAxis, end - 1, 1, spanGaps) + 1;
       count = _limitValue(end, start, pointCount) - start;
     } else {
       count = pointCount - start;
