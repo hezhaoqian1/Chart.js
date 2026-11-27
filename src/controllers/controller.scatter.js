@@ -46,6 +46,11 @@ export default class ScatterController extends DatasetController {
     }
   };
 
+  initialize() {
+    this.enableOptionSharing = true;
+    super.initialize();
+  }
+
   /**
 	 * @protected
 	 */
@@ -121,9 +126,7 @@ export default class ScatterController extends DatasetController {
   updateElements(points, start, count, mode) {
     const reset = mode === 'reset';
     const {iScale, vScale, _stacked, _dataset} = this._cachedMeta;
-    const firstOpts = this.resolveDataElementOptions(start, mode);
-    const sharedOptions = this.getSharedOptions(firstOpts);
-    const includeOptions = this.includeOptions(mode, sharedOptions);
+    const {sharedOptions, includeOptions} = this._getSharedOptions(start, mode);
     const iAxis = iScale.axis;
     const vAxis = vScale.axis;
     const {spanGaps, segment} = this.options;
@@ -156,8 +159,6 @@ export default class ScatterController extends DatasetController {
 
       prevParsed = parsed;
     }
-
-    this.updateSharedOptions(sharedOptions, mode, firstOpts);
   }
 
   /**
@@ -168,9 +169,16 @@ export default class ScatterController extends DatasetController {
     const data = meta.data || [];
 
     if (!this.options.showLine) {
-      let max = 0;
-      for (let i = data.length - 1; i >= 0; --i) {
-        max = Math.max(max, data[i].size(this.resolveDataElementOptions(i)) / 2);
+      const ilen = data.length;
+      if (!ilen) {
+        return false;
+      }
+      const firstOpts = this.resolveDataElementOptions(0);
+      let max = data[0].size(firstOpts) / 2;
+      if (!firstOpts.$shared) {
+        for (let i = ilen - 1; i > 0; --i) {
+          max = Math.max(max, data[i].size(this.resolveDataElementOptions(i)) / 2);
+        }
       }
       return max > 0 && max;
     }

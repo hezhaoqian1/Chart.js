@@ -912,6 +912,9 @@ export default class DatasetController {
     const sharedOptions = this.getSharedOptions(firstOpts);
     const includeOptions = this.includeOptions(mode, sharedOptions) || (sharedOptions !== previouslySharedOptions);
     this.updateSharedOptions(sharedOptions, mode, firstOpts);
+    if (!sharedOptions) {
+      this._sharedOptions = undefined;
+    }
     return {sharedOptions, includeOptions};
   }
 
@@ -932,7 +935,21 @@ export default class DatasetController {
 	 * @protected
 	 */
   updateSharedOptions(sharedOptions, mode, newOptions) {
-    if (sharedOptions && !isDirectUpdateMode(mode)) {
+    if (!sharedOptions || mode === 'reset') {
+      return;
+    }
+    if (mode === 'none') {
+      const anims = sharedOptions.$animations;
+      if (anims) {
+        for (const prop of Object.keys(anims)) {
+          const anim = anims[prop];
+          if (anim) {
+            anim.cancel();
+          }
+        }
+      }
+      Object.assign(sharedOptions, newOptions);
+    } else {
       this._resolveAnimations(undefined, mode).update(sharedOptions, newOptions);
     }
   }
