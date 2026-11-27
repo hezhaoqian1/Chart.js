@@ -270,6 +270,21 @@ const isFiniteNum = (v) => v > -Infinity && v < Infinity;
 const hasBounds = (min, max) => min > -Infinity || max < Infinity;
 const isDefaultUnstacked = (c, sorted, stack, proto) => !sorted && !stack && c.updateRangeFromParsed === proto;
 
+function getFastPoints(controller, meta) {
+  const opts = controller._sharedOptions;
+  const styled = meta._st;
+  const type = controller.dataElementType;
+  const draw = type && type.prototype.draw;
+  if (!opts || styled === false || !(opts.radius < 0.1) || !draw || draw._zr !== draw) {
+    return null;
+  }
+  const list = [];
+  if (styled) {
+    styled.forEach(el => (el.active || el.options !== opts ? list.push(el) : styled.delete(el)));
+  }
+  return list;
+}
+
 function getSortedBounds(meta, sorted, otherScale, otherAxis, otherMin, otherMax) {
   const _parsed = meta._parsed;
   const ilen = _parsed.length;
@@ -440,6 +455,7 @@ export default class DatasetController {
     if (meta._stacked) {
       clearStacks(meta);
     }
+    meta._st = undefined;
   }
 
   /**
@@ -803,18 +819,24 @@ export default class DatasetController {
 
   draw() {
     const ctx = this._ctx;
-    const chart = this.chart;
     const meta = this._cachedMeta;
-    const elements = meta.data || [];
-    const area = chart.chartArea;
+    let elements = meta.data || [];
+    const area = this.chart.chartArea;
     const active = [];
-    const start = this._drawStart || 0;
-    const count = this._drawCount || (elements.length - start);
+    let start = valueOrDefault(this._drawStart, 0);
+    let count = this._drawCount || (elements.length - start);
     const drawActiveElementsOnTop = this.options.drawActiveElementsOnTop;
     let i;
 
     if (meta.dataset) {
       meta.dataset.draw(ctx, area, start, count);
+    }
+
+    const fast = getFastPoints(this, meta);
+    if (fast) {
+      elements = fast;
+      start = 0;
+      count = fast.length;
     }
 
     for (i = start; i < start + count; ++i) {
@@ -990,6 +1012,7 @@ export default class DatasetController {
     this.updateSharedOptions(sharedOptions, mode, firstOpts);
     if (!sharedOptions) {
       this._sharedOptions = undefined;
+      this._cachedMeta._st = false;
     }
     return {sharedOptions, includeOptions};
   }
@@ -1036,6 +1059,10 @@ export default class DatasetController {
   _setStyle(element, index, mode, active) {
     element.active = active;
     const options = this.getStyle(index, active);
+    const meta = this._cachedMeta;
+    if (defined(index) && this._sharedOptions && meta._st !== false) {
+      (meta._st || (meta._st = new Set())).add(element);
+    }
     this._resolveAnimations(index, mode, active).update(element, {
       // When going from active to inactive, we need to update to the shared options.
       // This way the once hovered element will end up with the same original shared options instance, after animation.
@@ -1183,7 +1210,11 @@ export default class DatasetController {
         clearStacks(meta, removed);
       }
     }
-    meta.data.splice(start, count);
+    const removed = meta.data.splice(start, count);
+    const styled = meta._st;
+    if (styled) {
+      removed.forEach(el => styled.delete(el));
+    }
   }
 
   /**

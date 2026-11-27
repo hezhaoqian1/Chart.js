@@ -50,6 +50,7 @@ export default class PointElement extends Element<PointProps, PointOptions & Poi
 
   constructor(cfg) {
     super();
+    markDraw();
 
     this.options = undefined;
     this.parsed = undefined;
@@ -111,5 +112,14 @@ export default class PointElement extends Element<PointProps, PointOptions & Poi
     const options = this.options || {};
     // @ts-expect-error Fallbacks should never be hit in practice
     return options.radius + options.hitRadius;
+  }
+}
+
+let origDraw: (typeof PointElement.prototype.draw & {_zr?: unknown}) | undefined = /* #__PURE__ */ (() => PointElement.prototype.draw)();
+
+function markDraw() {
+  if (origDraw) {
+    origDraw._zr = origDraw;
+    origDraw = undefined;
   }
 }
