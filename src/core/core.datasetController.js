@@ -1176,17 +1176,21 @@ export default class DatasetController {
     };
     move(data);
 
+    const ElementType = this.dataElementType;
     for (i = start; i < end; ++i) {
-      data[i] = new this.dataElementType();
+      data[i] = new ElementType();
     }
 
     if (this._parsing) {
       move(meta._parsed);
     }
 
-    if (this._newElements) {
+    const newElements = this._newElements;
+    if (newElements) {
       // Inserted from the sync list: _resyncElements parses and resets these later
-      this._newElements.push(...data.slice(start, end));
+      for (i = start; i < end; ++i) {
+        newElements.push(data[i]);
+      }
       return;
     }
 

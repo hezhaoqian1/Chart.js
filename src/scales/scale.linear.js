@@ -18,6 +18,7 @@ export default class LinearScale extends LinearScaleBase {
 
 
   determineDataLimits() {
+    markLinear();
     const {min, max} = this.getMinMax(true);
 
     this.min = isFinite(min) ? min : 0;
@@ -47,5 +48,16 @@ export default class LinearScale extends LinearScaleBase {
 
   getValueForPixel(pixel) {
     return this._startValue + this.getDecimalForPixel(pixel) * this._valueRange;
+  }
+}
+
+/** @type {[((value: number) => number) & {_lin?: unknown}, ((decimal: number) => number) & {_dec?: unknown}] | undefined} */
+let origLin = /* #__PURE__ */ ((p) => [p.getPixelForValue, p.getPixelForDecimal])(LinearScale.prototype);
+
+function markLinear() {
+  if (origLin) {
+    origLin[0]._lin = origLin[0];
+    origLin[1]._dec = origLin[1];
+    origLin = undefined;
   }
 }

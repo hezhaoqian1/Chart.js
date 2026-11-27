@@ -1,7 +1,33 @@
 import DatasetController from '../core/core.datasetController.js';
 import {isNullOrUndef} from '../helpers/index.js';
-import {isNumber} from '../helpers/helpers.math.js';
+import {_int16Range, _limitValue, isNumber} from '../helpers/helpers.math.js';
 import {_getStartAndCountOfVisiblePoints, _scaleRangesChanged} from '../helpers/helpers.extras.js';
+
+function isFastLinear(scale) {
+  const px = scale.getPixelForValue;
+  const dec = scale.getPixelForDecimal;
+  return !!(px && px._lin === px && dec && dec._dec === dec && !scale._alignToPixels);
+}
+
+function getPixel(scale, fast, val, index) {
+  if (!fast) {
+    return scale.getPixelForValue(val, index);
+  }
+  if (val === null) {
+    return NaN;
+  }
+  let d = (val - scale._startValue) / scale._valueRange;
+  if (scale._reversePixels) {
+    d = 1 - d;
+  }
+  return _int16Range(scale._startPixel + d * scale._length);
+}
+
+function skipRange(points, start, end) {
+  for (let i = start; i < end; ++i) {
+    points[i].skip = true;
+  }
+}
 
 export default class LineController extends DatasetController {
 
@@ -75,33 +101,39 @@ export default class LineController extends DatasetController {
 
   updateElements(points, start, count, mode) {
     const reset = mode === 'reset';
-    const {iScale, vScale, _stacked, _dataset} = this._cachedMeta;
+    const {iScale, vScale, _stacked, _dataset, _parsed} = this._cachedMeta;
     const {sharedOptions, includeOptions} = this._getSharedOptions(start, mode);
     const iAxis = iScale.axis;
     const vAxis = vScale.axis;
     const {spanGaps, segment} = this.options;
-    const maxGapLength = isNumber(spanGaps) ? spanGaps : Number.POSITIVE_INFINITY;
+    const checkGap = isNumber(spanGaps);
     const directUpdate = this.chart._animationsDisabled || reset || mode === 'none';
-    const end = start + count;
     const pointsCount = points.length;
-    let prevParsed = start > 0 && this.getParsed(start - 1);
+    const s = _limitValue(start, 0, pointsCount);
+    const e = _limitValue(start + count, s, pointsCount);
+    const parsedArr = this.getParsed === super.getParsed && _parsed;
+    const iFast = isFastLinear(iScale);
+    const vFast = isFastLinear(vScale);
+    let prevParsed = checkGap && s > 0 && this.getParsed(s - 1);
+    let basePixel;
 
-    for (let i = 0; i < pointsCount; ++i) {
+    if (directUpdate) {
+      skipRange(points, 0, s);
+      skipRange(points, e, pointsCount);
+    }
+
+    for (let i = s; i < e; ++i) {
       const point = points[i];
       const properties = directUpdate ? point : {};
-
-      if (i < start || i >= end) {
-        properties.skip = true;
-        continue;
-      }
-
-      const parsed = this.getParsed(i);
+      const parsed = parsedArr ? parsedArr[i] : this.getParsed(i);
       const nullData = isNullOrUndef(parsed[vAxis]);
-      const iPixel = properties[iAxis] = iScale.getPixelForValue(parsed[iAxis], i);
-      const vPixel = properties[vAxis] = reset || nullData ? vScale.getBasePixel() : vScale.getPixelForValue(_stacked ? this.applyStack(vScale, parsed, _stacked) : parsed[vAxis], i);
+      const iPixel = properties[iAxis] = getPixel(iScale, iFast, parsed[iAxis], i);
+      const vPixel = properties[vAxis] = reset || nullData
+        ? (basePixel === undefined ? (basePixel = vScale.getBasePixel()) : basePixel)
+        : getPixel(vScale, vFast, _stacked ? this.applyStack(vScale, parsed, _stacked) : parsed[vAxis], i);
 
       properties.skip = isNaN(iPixel) || isNaN(vPixel) || nullData;
-      properties.stop = i > 0 && (Math.abs(parsed[iAxis] - prevParsed[iAxis])) > maxGapLength;
+      properties.stop = checkGap && i > 0 && Math.abs(parsed[iAxis] - prevParsed[iAxis]) > spanGaps;
       if (segment) {
         properties.parsed = parsed;
         properties.raw = _dataset.data[i];

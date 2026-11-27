@@ -23,7 +23,7 @@ export default class PointElement extends Element<PointProps, PointOptions & Poi
 
   static id = 'point';
 
-  parsed: CartesianParsedData;
+  declare parsed: CartesianParsedData;
   skip?: boolean;
   stop?: boolean;
 
@@ -51,11 +51,6 @@ export default class PointElement extends Element<PointProps, PointOptions & Poi
   constructor(cfg) {
     super();
     markDraw();
-
-    this.options = undefined;
-    this.parsed = undefined;
-    this.skip = undefined;
-    this.stop = undefined;
 
     if (cfg) {
       Object.assign(this, cfg);
