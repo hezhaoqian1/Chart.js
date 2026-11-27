@@ -51,6 +51,7 @@ async function captureSamples(tag) {
       deviceScaleFactor: 1,
       enableCdp: false,
       exposeGC: false,
+      extraArgs: ['--disable-accelerated-2d-canvas'],
     });
   });
 

@@ -119,13 +119,50 @@
 				return data;
 			}
 
+			function generateCategoryObjectsData(count, seed) {
+				const rng = createRng(seed);
+				const data = new Array(count);
+				const inv = 1 / Math.max(1, count);
+				for (let i = 0; i < count; i++) {
+					const t = i * inv;
+					const y = Math.round((Math.sin(t * Math.PI * 16) * 40 + (rng() - 0.5) * 20) * 100) / 100;
+					data[i] = {x: `k${i}`, y};
+				}
+				return data;
+			}
+
+			function generateStackedMultiData(totalCount, seed, seriesCount = 3) {
+				const rng = createRng(seed);
+				const pointsPerSeries = Math.max(1, Math.floor(totalCount / seriesCount));
+				const series = [];
+				for (let s = 0; s < seriesCount; s++) {
+					const arr = new Array(pointsPerSeries);
+					const inv = 1 / pointsPerSeries;
+					for (let i = 0; i < pointsPerSeries; i++) {
+						const t = i * inv;
+						const y = Math.round((Math.sin(t * Math.PI * (10 + s * 5)) * 20 + 30 + rng() * 15) * 100) / 100;
+						arr[i] = {x: i, y};
+					}
+					series.push(arr);
+				}
+				return {multi: true, series, totalPoints: pointsPerSeries * seriesCount};
+			}
+
 			function prepareDataset(key, kind, count, seed, options = {}) {
 				const gapEvery = options && options.gapEvery ? options.gapEvery : 0;
-				const points = kind === 'scatter'
-					? generateScatterData(count, seed)
-					: generateLineData(count, seed, gapEvery);
-				dataCache.set(key, points);
-				return points.length;
+				const seriesCount = options && options.seriesCount ? options.seriesCount : 3;
+				let prepared;
+				if (kind === 'scatter') {
+					prepared = generateScatterData(count, seed);
+				} else if (kind === 'category-objects') {
+					prepared = generateCategoryObjectsData(count, seed);
+				} else if (kind === 'stacked-multi') {
+					prepared = generateStackedMultiData(count, seed, seriesCount);
+				} else {
+					prepared = generateLineData(count, seed, gapEvery);
+				}
+				dataCache.set(key, prepared);
+				return prepared.multi ? prepared.totalPoints : prepared.length;
 			}
 
 			function clearDatasets() {
@@ -220,19 +257,42 @@
 			function buildChartConfig(spec, data, plugin, onAnimComplete) {
 				const isScatter = spec.chartType === 'scatter';
 				const decimationEnabled = Boolean(spec.decimation);
-				const dataset = {
-					label: spec.label || 'Series A',
-					data,
-					borderColor: '#2563eb',
-					backgroundColor: isScatter ? 'rgba(37, 99, 235, 0.55)' : 'rgba(37, 99, 235, 0.12)',
-					borderWidth: isScatter ? 0 : 1.25,
-					pointRadius: isScatter ? (spec.pointRadius || 2) : (spec.pointRadius || 0),
-					pointHitRadius: spec.pointHitRadius !== undefined ? spec.pointHitRadius : (isScatter ? 6 : 10),
-					pointHoverRadius: 4,
-					showLine: isScatter ? false : (spec.showLine !== false),
-					fill: false,
-					tension: 0,
-				};
+				const palette = ['#2563eb', '#10b981', '#f59e0b'];
+				let datasets;
+
+				if (data && data.multi && Array.isArray(data.series)) {
+					datasets = data.series.map((seriesData, idx) => ({
+						label: `${spec.label || 'Series'} #${idx + 1}`,
+						data: seriesData,
+						borderColor: palette[idx % palette.length],
+						backgroundColor: 'rgba(37, 99, 235, 0.12)',
+						borderWidth: 1.25,
+						pointRadius: spec.pointRadius || 0,
+						pointHoverRadius: 4,
+						fill: false,
+						tension: spec.tension || 0,
+					}));
+				} else {
+					const single = {
+						label: spec.label || 'Series A',
+						data,
+						borderColor: '#2563eb',
+						backgroundColor: isScatter ? 'rgba(37, 99, 235, 0.55)' : 'rgba(37, 99, 235, 0.12)',
+						borderWidth: isScatter ? 0 : 1.25,
+						pointRadius: isScatter ? (spec.pointRadius || 2) : (spec.pointRadius || 0),
+						pointHitRadius: spec.pointHitRadius !== undefined ? spec.pointHitRadius : (isScatter ? 6 : 10),
+						pointHoverRadius: 4,
+						showLine: isScatter ? false : (spec.showLine !== false),
+						fill: false,
+						tension: spec.tension || 0,
+					};
+					if (spec.dynamicSegment) {
+						single.segment = {
+							borderColor: (ctx) => (ctx.p0.parsed.y > ctx.p1.parsed.y ? '#dc2626' : '#2563eb'),
+						};
+					}
+					datasets = [single];
+				}
 
 				const defaultInteraction = isScatter
 					? {mode: 'point', intersect: true}
@@ -273,7 +333,7 @@
 					},
 					scales: {
 						x: {
-							type: 'linear',
+							type: spec.xScaleType || 'linear',
 							ticks: {maxTicksLimit: 10},
 						},
 						y: {
@@ -286,7 +346,7 @@
 
 				return {
 					type: isScatter ? 'scatter' : 'line',
-					data: {datasets: [dataset]},
+					data: {datasets},
 					options,
 					plugins: [plugin],
 				};
@@ -335,9 +395,15 @@
 				activeChart = chart;
 				activeProbe = probe;
 
-				const ds = chart.data.datasets[0];
-				const renderedPoints = Array.isArray(ds.data) ? ds.data.length : 0;
-				const decimatedActive = Boolean(ds._decimated);
+				let renderedPoints = 0;
+				let decimatedActive = false;
+				for (let i = 0; i < chart.data.datasets.length; i++) {
+					const ds = chart.data.datasets[i];
+					renderedPoints += Array.isArray(ds.data) ? ds.data.length : 0;
+					if (ds._decimated) {
+						decimatedActive = true;
+					}
+				}
 
 				await nextFrame();
 				return {
@@ -402,7 +468,7 @@
 				};
 			}
 
-			async function hoverOnce(clientX, clientY) {
+			async function hoverOnce(clientX, clientY, timeoutMs = 30000) {
 				if (!activeChart || !activeProbe) {
 					throw new Error('No active chart for hover');
 				}
@@ -414,7 +480,7 @@
 						probe.hoverStart = null;
 						probe.hoverResolve = null;
 						reject(new Error('Hover event timed out waiting for Chart.js handler'));
-					}, 15000);
+					}, timeoutMs);
 					probe.awaitingHover = true;
 					probe.hoverStart = null;
 					probe.hoverResolve = (payload) => {
@@ -445,6 +511,7 @@
 				const right = rect.left + area.right - 8;
 				const midY = rect.top + (area.top + area.bottom) * 0.5;
 				const targetPoints = Boolean(sweepOptions.targetPoints);
+				const timeoutMs = sweepOptions.timeoutMs || 30000;
 
 				function resolveTarget(frac, index) {
 					if (targetPoints) {
@@ -470,7 +537,7 @@
 				for (let w = 0; w < warmupCount; w++) {
 					const frac = (w + 1) / (warmupCount + 1);
 					const pt = resolveTarget(frac, w);
-					await hoverOnce(pt.x, pt.y);
+					await hoverOnce(pt.x, pt.y, timeoutMs);
 				}
 
 				const samples = [];
@@ -480,7 +547,7 @@
 				for (let i = 0; i < positionsCount; i++) {
 					const frac = positionsCount === 1 ? 0.5 : (i + 0.5) / positionsCount;
 					const pt = resolveTarget(frac, i);
-					const res = await hoverOnce(pt.x, pt.y);
+					const res = await hoverOnce(pt.x, pt.y, timeoutMs);
 					samples.push(res.elapsedMs);
 					if (res.activeCount > 0) {
 						activeHits++;

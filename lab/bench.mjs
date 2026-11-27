@@ -14,11 +14,12 @@ import {
 
 const LAB_DIR = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_OUT_PATH = path.resolve(LAB_DIR, '..', '..', '.tmp', 'chartjs-bench-latest.json');
-const VALID_SUITES = ['all', 'large', 'decimation', 'interaction', 'streaming', 'memory', 'resize'];
+const DEFAULT_ALL_SUITES = ['large', 'decimation', 'interaction', 'streaming', 'memory', 'resize'];
+const VALID_SUITES = ['all', ...DEFAULT_ALL_SUITES, 'scatter1m', 'extra'];
 
 function resolveSuites(suiteArg) {
   if (!suiteArg || suiteArg === 'all') {
-    return ['large', 'decimation', 'interaction', 'streaming', 'memory', 'resize'];
+    return DEFAULT_ALL_SUITES.slice();
   }
   const requested = String(suiteArg)
     .split(',')
@@ -29,10 +30,15 @@ function resolveSuites(suiteArg) {
       throw new Error(`Unknown suite "${name}". Valid values: ${VALID_SUITES.join('|')}`);
     }
   }
-  if (requested.includes('all')) {
-    return ['large', 'decimation', 'interaction', 'streaming', 'memory', 'resize'];
+  const expanded = [];
+  for (const name of requested) {
+    if (name === 'all') {
+      expanded.push(...DEFAULT_ALL_SUITES);
+    } else {
+      expanded.push(name);
+    }
   }
-  return Array.from(new Set(requested));
+  return Array.from(new Set(expanded));
 }
 
 function logLine(text) {
@@ -193,6 +199,10 @@ function buildScenarioSpec(config) {
     pointHitRadius: config.pointHitRadius,
     animation: config.animation,
     transitions: config.transitions,
+    tension: config.tension,
+    dynamicSegment: config.dynamicSegment,
+    xScaleType: config.xScaleType,
+    stacked: config.stacked,
   };
 }
 
@@ -266,14 +276,22 @@ async function runChartScenario(ctx, config) {
   const results = [];
   logLine(`  [run] ${config.suite} :: ${config.scenario} (${config.pointCount} pts)`);
 
+  const datasetKind = config.dataKind || (config.chartType === 'scatter' ? 'scatter' : 'line');
   await page.evaluate(
-    ({key, kind, count, seed, gapEvery}) => window.__bench.prepareDataset(key, kind, count, seed, {gapEvery}),
+    ({key, kind, count, seed, gapEvery, seriesCount}) => window.__bench.prepareDataset(
+      key,
+      kind,
+      count,
+      seed,
+      {gapEvery, seriesCount}
+    ),
     {
       key: config.dataKey,
-      kind: config.chartType === 'scatter' ? 'scatter' : 'line',
+      kind: datasetKind,
       count: config.pointCount,
       seed: config.seed,
       gapEvery: config.gapEvery || 0,
+      seriesCount: config.seriesCount || 3,
     }
   );
   await cdpTools.collectGarbage();
@@ -724,6 +742,103 @@ async function runConfigList(ctx, configs) {
   return rows;
 }
 
+function getScatter1mConfigs() {
+  return [
+    {
+      suite: 'scatter1m',
+      scenario: 'scatter-1m-normalized',
+      dataKey: 'scatter-1m',
+      chartType: 'scatter',
+      pointCount: 1000000,
+      seed: 4100,
+      parsing: false,
+      normalized: true,
+      pointRadius: 1,
+      pointHitRadius: 4,
+      interaction: {mode: 'point', intersect: true},
+      createWarmup: 1,
+      createIters: 5,
+      measureUpdate: true,
+      updateWarmup: 1,
+      updateIters: 5,
+      measureHover: true,
+      hoverPositions: 10,
+      hoverWarmup: 2,
+      hoverOptions: {targetPoints: true, timeoutMs: 30000},
+    },
+  ];
+}
+
+function getExtraConfigs() {
+  return [
+    {
+      suite: 'extra',
+      scenario: 'category-10k-objects',
+      dataKey: 'extra-cat-10k',
+      dataKind: 'category-objects',
+      chartType: 'line',
+      xScaleType: 'category',
+      pointCount: 10000,
+      seed: 6101,
+      parsing: true,
+      normalized: false,
+      pointRadius: 0,
+      createWarmup: 1,
+      createIters: 5,
+    },
+    {
+      suite: 'extra',
+      scenario: 'line-100k-tension',
+      dataKey: 'extra-tension-100k',
+      chartType: 'line',
+      pointCount: 100000,
+      seed: 6102,
+      parsing: false,
+      normalized: true,
+      tension: 0.4,
+      pointRadius: 0,
+      createWarmup: 1,
+      createIters: 7,
+      measureUpdate: true,
+      updateWarmup: 1,
+      updateIters: 7,
+    },
+    {
+      suite: 'extra',
+      scenario: 'line-100k-segment',
+      dataKey: 'extra-segment-100k',
+      chartType: 'line',
+      pointCount: 100000,
+      seed: 6103,
+      parsing: false,
+      normalized: true,
+      dynamicSegment: true,
+      pointRadius: 0,
+      createWarmup: 1,
+      createIters: 5,
+    },
+    {
+      suite: 'extra',
+      scenario: 'stacked-100k-3ds',
+      dataKey: 'extra-stacked-100k',
+      dataKind: 'stacked-multi',
+      chartType: 'line',
+      pointCount: 100002,
+      seriesCount: 3,
+      seed: 6104,
+      parsing: true,
+      normalized: false,
+      stacked: true,
+      pointRadius: 0,
+      createWarmup: 1,
+      createIters: 5,
+      measureUpdate: true,
+      updateWarmup: 1,
+      updateIters: 5,
+    },
+  ];
+}
+
 const SUITE_RUNNERS = {
   large: (ctx) => runConfigList(ctx, getLargeConfigs()),
   decimation: (ctx) => runConfigList(ctx, getDecimationConfigs()),
@@ -731,6 +846,8 @@ const SUITE_RUNNERS = {
   streaming: runStreamingSuite,
   memory: runMemorySuite,
   resize: runResizeSuite,
+  scatter1m: (ctx) => runConfigList(ctx, getScatter1mConfigs()),
+  extra: (ctx) => runConfigList(ctx, getExtraConfigs()),
 };
 
 async function executeSuites(ctx, suites) {
