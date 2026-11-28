@@ -1,6 +1,6 @@
 import Animations, {_animationsNeedContext} from './core.animations.js';
 import defaults from './core.defaults.js';
-import {isArray, isFinite, isObject, valueOrDefault, resolveObjectKey, defined} from '../helpers/helpers.core.js';
+import {isArray, isFinite, isNullOrUndef, isObject, valueOrDefault, resolveObjectKey, defined} from '../helpers/helpers.core.js';
 import {_lookupByKey, listenArrayEvents, unlistenArrayEvents} from '../helpers/helpers.collection.js';
 import {createContext, sign} from '../helpers/index.js';
 
@@ -702,9 +702,10 @@ export default class DatasetController {
     for (let i = 0; i < count; ++i) {
       const index = i + start;
       const item = data[index];
+      const ok = !isNullOrUndef(item);
       parsed[i] = {
-        x: parseVal(xScale, xLin, xSimple ? item && item[xAxisKey] : resolveObjectKey(item, xAxisKey), index),
-        y: parseVal(yScale, yLin, ySimple ? item && item[yAxisKey] : resolveObjectKey(item, yAxisKey), index)
+        x: parseVal(xScale, xLin, xSimple ? (ok ? item[xAxisKey] : undefined) : resolveObjectKey(item, xAxisKey), index),
+        y: parseVal(yScale, yLin, ySimple ? (ok ? item[yAxisKey] : undefined) : resolveObjectKey(item, yAxisKey), index)
       };
     }
     return parsed;
