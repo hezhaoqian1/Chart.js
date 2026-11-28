@@ -286,7 +286,28 @@ function commitParsed(meta, parsed, start, count, replace, sorted) {
   meta._sorted = sorted;
 }
 
-function getFastPoints(controller, meta) {
+function collectFastPoints(styled, elements, opts, start, end) {
+  const indices = [];
+  styled.forEach((idx, el) => {
+    const i = !el.active && el.options === opts ? -1 : (elements[idx] === el ? idx : elements.indexOf(el));
+    if (i < 0) {
+      styled.delete(el);
+      return;
+    }
+    if (i !== idx) {
+      styled.set(el, i);
+    }
+    if (i >= start && i < end) {
+      indices.push(i);
+    }
+  });
+  if (indices.length > 1) {
+    indices.sort((a, b) => a - b);
+  }
+  return indices.map(i => elements[i]);
+}
+
+function getFastPoints(controller, meta, elements, start, end) {
   const opts = controller._sharedOptions;
   const styled = meta._st;
   const type = controller.dataElementType;
@@ -294,11 +315,7 @@ function getFastPoints(controller, meta) {
   if (!opts || styled === false || !(opts.radius < 0.1) || !draw || draw._zr !== draw) {
     return null;
   }
-  const list = [];
-  if (styled) {
-    styled.forEach(el => (el.active || el.options !== opts ? list.push(el) : styled.delete(el)));
-  }
-  return list;
+  return styled && styled.size ? collectFastPoints(styled, elements, opts, start, end) : [];
 }
 
 function getSortedBounds(meta, sorted, otherScale, otherAxis, otherMin, otherMax) {
@@ -822,7 +839,7 @@ export default class DatasetController {
       meta.dataset.draw(ctx, area, start, count);
     }
 
-    const fast = getFastPoints(this, meta);
+    const fast = getFastPoints(this, meta, elements, start, start + count);
     if (fast) {
       elements = fast;
       start = 0;
@@ -1048,7 +1065,7 @@ export default class DatasetController {
     const options = this.getStyle(index, active);
     const meta = this._cachedMeta;
     if (defined(index) && this._sharedOptions && meta._st !== false) {
-      (meta._st || (meta._st = new Set())).add(element);
+      (meta._st || (meta._st = new Map())).set(element, index);
     }
     this._resolveAnimations(index, mode, active).update(element, {
       // When going from active to inactive, we need to update to the shared options.
