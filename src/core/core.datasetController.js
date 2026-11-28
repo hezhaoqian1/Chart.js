@@ -1039,12 +1039,18 @@ export default class DatasetController {
     const firstOpts = this.resolveDataElementOptions(start, mode);
     const previouslySharedOptions = this._sharedOptions;
     const sharedOptions = this.getSharedOptions(firstOpts);
-    const includeOptions = this.includeOptions(mode, sharedOptions) || (sharedOptions !== previouslySharedOptions);
+    const meta = this._cachedMeta;
+    const reset = mode === 'reset';
+    const newlyShared = !!(sharedOptions && (sharedOptions !== previouslySharedOptions || meta._ns));
+    const includeOptions = this.includeOptions(mode, sharedOptions) || newlyShared;
     this.updateSharedOptions(sharedOptions, mode, firstOpts);
     if (!sharedOptions) {
       this._sharedOptions = undefined;
-      this._cachedMeta._st = false;
+      meta._st = meta._ns = false;
+    } else if (newlyShared) {
+      meta._ns = reset && meta._st === false;
     }
+    meta._fs = newlyShared && !reset;
     return {sharedOptions, includeOptions};
   }
 

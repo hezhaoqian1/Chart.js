@@ -102,8 +102,13 @@ export default class LineController extends DatasetController {
 
   updateElements(points, start, count, mode) {
     const reset = mode === 'reset';
-    const {iScale, vScale, _stacked, _dataset, _parsed} = this._cachedMeta;
+    const meta = this._cachedMeta;
+    const {iScale, vScale, _stacked, _dataset, _parsed} = meta;
     const {sharedOptions, includeOptions} = this._getSharedOptions(start, mode);
+    if (meta._fs) {
+      start = 0;
+      count = points.length;
+    }
     const iAxis = iScale.axis;
     const vAxis = vScale.axis;
     const {spanGaps, segment} = this.options;
