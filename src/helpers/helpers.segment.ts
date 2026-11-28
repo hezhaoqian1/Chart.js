@@ -1,6 +1,6 @@
 import {_angleBetween, _angleDiff, _isBetween, _normalizeAngle} from './helpers.math.js';
+import {isArray} from './helpers.core.js';
 import {createContext} from './helpers.options.js';
-import {isPatternOrGradient} from './helpers.color.js';
 import type {AnyObject} from '../types/basic.js';
 import type LineElementClass from '../elements/element.line.js';
 import type PointElementClass from '../elements/element.point.js';
@@ -344,31 +344,46 @@ function doSplitByStyles(line: LineElement, segments: Segment[], points: PointEl
   return result;
 }
 
+const STYLE_KEYS = [
+  'backgroundColor',
+  'borderCapStyle',
+  'borderDash',
+  'borderDashOffset',
+  'borderJoinStyle',
+  'borderWidth',
+  'borderColor'
+] as const;
+
 function readStyle(options: AnyObject) {
-  return {
-    backgroundColor: options.backgroundColor,
-    borderCapStyle: options.borderCapStyle,
-    borderDash: options.borderDash,
-    borderDashOffset: options.borderDashOffset,
-    borderJoinStyle: options.borderJoinStyle,
-    borderWidth: options.borderWidth,
-    borderColor: options.borderColor
-  };
+  const style: AnyObject = {};
+  for (const key of STYLE_KEYS) {
+    style[key] = options[key];
+  }
+  return style;
+}
+
+function dashChanged(a: unknown, b: unknown) {
+  if (!isArray(a) || !isArray(b) || a.length !== b.length) {
+    return true;
+  }
+  for (let i = 0; i < a.length; ++i) {
+    if (a[i] !== b[i]) {
+      return true;
+    }
+  }
+  return false;
 }
 
 function styleChanged(style: AnyObject, prevStyle: AnyObject) {
   if (!prevStyle) {
     return false;
   }
-  const cache: unknown[] = [];
-  const replacer = function(_key: string, value: unknown) {
-    if (!isPatternOrGradient(value)) {
-      return value;
+  for (const key of STYLE_KEYS) {
+    const a = style[key];
+    const b = prevStyle[key];
+    if (a !== b && !Object.is(a, b) && (key !== STYLE_KEYS[2] || dashChanged(a, b))) {
+      return true;
     }
-    if (!cache.includes(value)) {
-      cache.push(value);
-    }
-    return cache.indexOf(value);
-  };
-  return JSON.stringify(style, replacer) !== JSON.stringify(prevStyle, replacer);
+  }
+  return false;
 }
