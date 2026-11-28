@@ -245,7 +245,8 @@ function clearItemStack(parsed, axis, datasetIndex, subStack, iAxis) {
 }
 
 function isNotInOrder(cur, prev, iAxis) {
-  return cur[iAxis] === null || (prev && cur[iAxis] < prev[iAxis]);
+  const val = cur[iAxis];
+  return val === null || Number.isNaN(val) || (prev && val < prev[iAxis]);
 }
 
 const isDirectUpdateMode = (mode) => mode === 'reset' || mode === 'none';
@@ -254,10 +255,19 @@ const createStack = (canStack, meta, chart) => canStack && !meta.hidden && meta.
   && {keys: chart._getSortedDatasetMetas(true).map(m => m.index), values: null};
 const isFiniteNum = (v) => v > -Infinity && v < Infinity;
 const hasBounds = (min, max) => min > -Infinity || max < Infinity;
+const isBinarySorted = (meta) => meta._sorted && !meta._hu;
 const isDefaultUnstacked = (c, sorted, stack, proto) => !sorted && !stack && c.updateRangeFromParsed === proto;
 const isSimpleKey = (k) => typeof k === 'string' && (/^[^.]*[^.\\]$/).test(k);
 const isLinearParse = (s) => s.parse && s.parse._lin === s.parse;
 const parseVal = (s, lin, v, i) => lin && typeof v === 'number' ? (isFiniteNum(v) ? v : null) : s.parse(v, i);
+
+function resetSorted(meta, full) {
+  if (full) {
+    meta._hu = false;
+    return true;
+  }
+  return meta._sorted;
+}
 
 function commitParsed(meta, parsed, start, count, replace, sorted) {
   const _parsed = meta._parsed;
@@ -277,7 +287,9 @@ function commitParsed(meta, parsed, start, count, replace, sorted) {
       break;
     }
     if (sorted) {
-      if (isNotInOrder(cur, prev, iAxis)) {
+      if (cur[iAxis] === undefined) {
+        meta._hu = true;
+      } else if (isNotInOrder(cur, prev, iAxis)) {
         sorted = false;
       }
       prev = cur;
@@ -304,7 +316,7 @@ function getFastPoints(controller, meta) {
 function getSortedBounds(meta, sorted, otherScale, otherAxis, otherMin, otherMax) {
   const _parsed = meta._parsed;
   const ilen = _parsed.length;
-  if (sorted || !hasBounds(otherMin, otherMax) || !meta._sorted || otherScale !== meta.iScale || !ilen
+  if (sorted || !hasBounds(otherMin, otherMax) || !isBinarySorted(meta) || otherScale !== meta.iScale || !ilen
     || !isFinite(_parsed[0][otherAxis]) || !isFinite(_parsed[ilen - 1][otherAxis])) {
     return [0, ilen];
   }
@@ -567,6 +579,7 @@ export default class DatasetController {
     if (this._parsing === false) {
       meta._parsed = data;
       meta._sorted = true;
+      meta._hu = false;
       parsed = data;
     } else {
       if (isArray(data[start])) {
@@ -577,7 +590,7 @@ export default class DatasetController {
         parsed = this.parsePrimitiveData(meta, data, start, count);
       }
       const replace = full && parsed.length === count && meta._parsed.length <= count && parsed !== data;
-      commitParsed(meta, parsed, start, count, replace, full || meta._sorted);
+      commitParsed(meta, parsed, start, count, replace, resetSorted(meta, full));
     }
 
     if (_stacked) {

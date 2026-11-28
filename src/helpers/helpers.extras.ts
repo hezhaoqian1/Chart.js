@@ -114,6 +114,8 @@ function lookupPoint(points: LookupTable, iScale: AxisScale, value: number, end?
   return lo;
 }
 
+const isBinarySorted = (meta: ChartMeta<'line' | 'scatter'> & {_hu?: boolean}) => meta._sorted && !meta._hu;
+
 /**
  * Return start and count of visible points.
  * @private
@@ -124,7 +126,7 @@ export function _getStartAndCountOfVisiblePoints(meta: ChartMeta<'line' | 'scatt
   let start = 0;
   let count = pointCount;
 
-  if (meta._sorted && pointCount) {
+  if (isBinarySorted(meta) && pointCount) {
     const {iScale, vScale, _parsed} = meta;
     const opts = (meta.dataset && meta.dataset.options)
       || (meta.controller as {options?: {spanGaps?: boolean | number}}).options;

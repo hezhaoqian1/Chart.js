@@ -32,12 +32,12 @@ type InteractionController = ChartMeta['controller'] & {
 
 const abs = Math.abs;
 
-function getSortedScale(metaset: ChartMeta, position: Point): AxisScale | null {
+function getSortedScale(metaset: ChartMeta & {_hu?: boolean}, position: Point): AxisScale | null {
   const data = metaset.data as unknown as LookupTable;
   const len = data.length;
   const iScale = metaset.iScale as AxisScale;
   const axis = iScale && iScale.axis;
-  return metaset._sorted && len && axis !== 'r'
+  return metaset._sorted && !metaset._hu && len && axis !== 'r'
     && isFinite(position[axis]) && isFinite(data[0][axis]) && isFinite(data[len - 1][axis])
     ? iScale : null;
 }
