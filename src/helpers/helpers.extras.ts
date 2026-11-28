@@ -1,8 +1,8 @@
 import type {ChartMeta, PointElement} from '../types/index.js';
 
 import {_limitValue} from './helpers.math.js';
-import {_lookupByKey, _rlookupByKey} from './helpers.collection.js';
-import {isNullOrUndef} from './helpers.core.js';
+import {_findDefined, _lookupAxis} from './helpers.lookup.js';
+import type {LookupTable} from './helpers.lookup.js';
 
 export function fontString(pixelSize: number, fontStyle: string, fontFamily: string) {
   return fontStyle + ' ' + pixelSize + 'px ' + fontFamily;
@@ -84,36 +84,7 @@ export const _textX = (align: 'left' | 'right' | 'center', left: number, right: 
   return align === check ? right : align === 'center' ? (left + right) / 2 : left;
 };
 
-type LookupTable = Record<string, number>[];
-
-function findDefined(parsed: LookupTable, vAxis: string, start: number, step: -1 | 1, spanGaps: unknown): number {
-  if (spanGaps) {
-    for (let i = start; i >= 0 && i < parsed.length; i += step) {
-      if (!isNullOrUndef(parsed[i][vAxis])) {
-        return i;
-      }
-    }
-  }
-  return start;
-}
-
 type AxisScale = ChartMeta['iScale'] & {_reversePixels?: boolean};
-
-function lookupPoint(points: LookupTable, iScale: AxisScale, value: number, end?: boolean): number {
-  const axis = iScale.axis;
-  const reverse = iScale._reversePixels;
-  const res = (reverse ? _rlookupByKey : _lookupByKey)(points, axis, iScale.getPixelForValue(value), end);
-  if (end) {
-    return res.hi + 1;
-  }
-  let lo = res.lo;
-  while (reverse && lo > 0 && points[lo - 1][axis] === points[lo][axis]) {
-    lo--;
-  }
-  return lo;
-}
-
-const isBinarySorted = (meta: ChartMeta<'line' | 'scatter'> & {_hu?: boolean}) => meta._sorted && !meta._hu;
 
 /**
  * Return start and count of visible points.
@@ -125,24 +96,23 @@ export function _getStartAndCountOfVisiblePoints(meta: ChartMeta<'line' | 'scatt
   let start = 0;
   let count = pointCount;
 
-  if (isBinarySorted(meta) && pointCount) {
-    const {iScale, vScale, _parsed} = meta;
-    const spanGaps = meta.dataset && meta.dataset.options && meta.dataset.options.spanGaps;
+  if (meta._sorted && !(meta as {_hu?: boolean})._hu && pointCount) {
+    const {iScale, _parsed} = meta;
     const axis = iScale.axis;
-    const vAxis = vScale.axis;
+    const reverse = (iScale as AxisScale)._reversePixels;
     const {min, max, minDefined, maxDefined} = iScale.getUserBounds();
 
     if (minDefined) {
       start = Math.min(
-        _lookupByKey(_parsed as unknown as LookupTable, axis, min).lo,
-        animationsDisabled ? pointCount : lookupPoint(points as unknown as LookupTable, iScale as AxisScale, min));
-      start = _limitValue(findDefined(_parsed as unknown as LookupTable, vAxis, start, -1, spanGaps), 0, pointCount - 1);
+        _lookupAxis(_parsed as unknown as LookupTable, axis, false, min),
+        animationsDisabled ? pointCount : _lookupAxis(points as unknown as LookupTable, axis, reverse, iScale.getPixelForValue(min)));
+      start = _limitValue(_findDefined(meta, start, -1), 0, pointCount - 1);
     }
     if (maxDefined) {
       let end = Math.max(
-        _lookupByKey(_parsed as unknown as LookupTable, axis, max, true).hi + 1,
-        animationsDisabled ? 0 : lookupPoint(points as unknown as LookupTable, iScale as AxisScale, max, true));
-      end = findDefined(_parsed as unknown as LookupTable, vAxis, end - 1, 1, spanGaps) + 1;
+        _lookupAxis(_parsed as unknown as LookupTable, axis, false, max, true) + 1,
+        animationsDisabled ? 0 : _lookupAxis(points as unknown as LookupTable, axis, reverse, iScale.getPixelForValue(max), true) + 1);
+      end = _findDefined(meta, end - 1, 1) + 1;
       count = _limitValue(end, start, pointCount) - start;
     } else {
       count = pointCount - start;

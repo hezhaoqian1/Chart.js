@@ -13,14 +13,8 @@ function getPixel(scale, fast, val, index) {
   if (!fast) {
     return scale.getPixelForValue(val, index);
   }
-  if (val === null) {
-    return NaN;
-  }
-  let d = (val - scale._startValue) / scale._valueRange;
-  if (scale._reversePixels) {
-    d = 1 - d;
-  }
-  return _int16Range(scale._startPixel + d * scale._length);
+  const d = val === null ? NaN : (val - scale._startValue) / scale._valueRange;
+  return _int16Range(scale._startPixel + (scale._reversePixels ? 1 - d : d) * scale._length);
 }
 
 function skipRange(points, start, end) {

@@ -56,23 +56,18 @@ function toClip(value) {
   };
 }
 
-function applyStack(metasets, values, value, dsIndex, mode, isKeys) {
+function applyStack(metasets, values, value, dsIndex, mode) {
   if (value === null) {
     return;
   }
 
   const singleMode = mode === 'single';
   for (let i = 0, ilen = metasets.length; i < ilen; ++i) {
-    let idx;
-    if (isKeys) {
-      idx = +metasets[i];
-    } else {
-      const meta = metasets[i];
-      if (!meta.visible) {
-        continue;
-      }
-      idx = meta.index;
+    const meta = metasets[i];
+    if (!meta.visible) {
+      continue;
     }
+    const idx = meta.index;
     if (idx === dsIndex) {
       return value;
     }
@@ -235,33 +230,31 @@ function clearItemStack(parsed, axis, datasetIndex, subStack, iAxis) {
   }
 }
 
-function isNotInOrder(cur, prev, iAxis) {
+function isSortedItem(meta, cur, prev, iAxis) {
   const val = cur[iAxis];
-  return val === null || Number.isNaN(val) || (prev && val < prev[iAxis]);
+  if (val === undefined) {
+    meta._hu = true;
+    return true;
+  }
+  return val !== null && !Number.isNaN(val) && !(prev && val < prev[iAxis]);
 }
 
 const isDirectUpdateMode = (mode) => mode === 'reset' || mode === 'none';
 const cloneIfNotShared = (cached, shared) => shared ? cached : Object.assign({}, cached);
-const createStack = (canStack, meta, chart) => canStack && !meta.hidden && meta._stacked
-  && {keys: chart._getSortedDatasetMetas(true).map(m => m.index), values: null};
-const hasBounds = (min, max) => min > -Infinity || max < Infinity;
-const isBinarySorted = (meta) => meta._sorted && !meta._hu;
-const isDefaultUnstacked = (c, sorted, stack, proto) => !sorted && !stack && c.updateRangeFromParsed === proto;
+const canUseStack = (canStack, meta) => canStack && !meta.hidden && meta._stacked;
+const canFastMinMax = (sorted, stack, isDefault) => !sorted && !stack && isDefault;
 const isSimpleKey = (k) => typeof k === 'string' && (/^[^.]*[^.\\]$/).test(k);
 const isLinearParse = (s) => s.parse && s.parse._lin === s.parse;
 const parseVal = (s, lin, v, i) => lin && Number.isFinite(v) ? v : s.parse(v, i);
 
-function resetSorted(meta, full) {
-  if (full) {
-    meta._hu = false;
-    return true;
-  }
-  return meta._sorted;
-}
-
-function commitParsed(meta, parsed, start, count, replace, sorted) {
+function commitParsed(meta, parsed, start, count, replace, full) {
   const _parsed = meta._parsed;
   const iAxis = meta.iScale.axis;
+  let sorted = meta._sorted;
+  if (full) {
+    meta._hu = false;
+    sorted = true;
+  }
   let prev = start > 0 && _parsed[start - 1];
   if (replace) {
     meta._parsed = parsed;
@@ -275,36 +268,36 @@ function commitParsed(meta, parsed, start, count, replace, sorted) {
       _parsed[i + start] = cur;
     }
     if (sorted) {
-      if (cur[iAxis] === undefined) {
-        meta._hu = true;
-      } else {
-        sorted = !isNotInOrder(cur, prev, iAxis);
-      }
+      sorted = isSortedItem(meta, cur, prev, iAxis);
       prev = cur;
     }
   }
   meta._sorted = sorted;
 }
 
-const isPointType = (type) => !!type && (type.id === 'point' || !!type.prototype._pt);
-
-function trackStyled(controller, meta, element, index, active) {
+function trackStyled(controller, element, index, active) {
   const shared = controller._sharedOptions;
+  const meta = controller._cachedMeta;
   const styled = meta._st;
-  if (!defined(index) || !shared || styled === false || !isPointType(controller.dataElementType)) {
+  if (!defined(index) || !shared || styled === false || !element._pt) {
     return;
   }
-  if (!active && element.options === shared) {
-    if (styled) {
-      styled.delete(element);
-    }
-  } else {
+  if (active || element.options !== shared) {
     (styled || (meta._st = new Map())).set(element, index);
+  } else if (styled) {
+    styled.delete(element);
   }
 }
 
-function collectFastPoints(styled, elements, opts, start, end, collect) {
-  const indices = collect ? [] : null;
+function getFastPoints(controller, elements, start, end) {
+  const opts = controller._sharedOptions;
+  const styled = controller._cachedMeta._st;
+  const type = controller.dataElementType;
+  const draw = type && type.prototype.draw;
+  const indices = opts && styled !== false && opts.radius < 0.1 && draw && draw._zr === draw ? [] : null;
+  if (!styled || !styled.size) {
+    return indices;
+  }
   styled.forEach((idx, el) => {
     const i = !el.active && el.options === opts ? -1 : (elements[idx] === el ? idx : elements.indexOf(el));
     if (i < 0) {
@@ -318,59 +311,41 @@ function collectFastPoints(styled, elements, opts, start, end, collect) {
       indices.push(i);
     }
   });
-  if (!indices) {
-    return null;
-  }
-  if (indices.length > 1) {
-    indices.sort((a, b) => a - b);
-  }
-  return indices.map(i => elements[i]);
+  return indices && indices.sort((a, b) => a - b).map(i => elements[i]);
 }
 
-function getFastPoints(controller, meta, elements, start, end) {
-  const opts = controller._sharedOptions;
-  const styled = meta._st;
-  const type = controller.dataElementType;
-  const draw = type && type.prototype.draw;
-  const fast = !!opts && styled !== false && opts.radius < 0.1 && !!draw && draw._zr === draw;
-  if (!styled || !styled.size) {
-    return fast ? [] : null;
-  }
-  return collectFastPoints(styled, elements, opts, start, end, fast);
-}
-
-function getSortedBounds(meta, sorted, otherScale, otherAxis, otherMin, otherMax) {
+function getSortedBounds(meta, sorted, otherScale, otherMin, otherMax) {
   const _parsed = meta._parsed;
   const ilen = _parsed.length;
-  if (sorted || !hasBounds(otherMin, otherMax) || !isBinarySorted(meta) || otherScale !== meta.iScale || !ilen
-    || !isFinite(_parsed[0][otherAxis]) || !isFinite(_parsed[ilen - 1][otherAxis])) {
+  const axis = otherScale.axis;
+  if (sorted || !ilen || !meta._sorted || meta._hu || otherScale !== meta.iScale
+    || !isFinite(_parsed[0][axis]) || !isFinite(_parsed[ilen - 1][axis])) {
     return [0, ilen];
   }
   return [
-    otherMin > -Infinity ? _lookupByKey(_parsed, otherAxis, otherMin).lo : 0,
-    otherMax < Infinity ? _lookupByKey(_parsed, otherAxis, otherMax, true).hi + 1 : ilen
+    otherMin > -Infinity ? _lookupByKey(_parsed, axis, otherMin).lo : 0,
+    otherMax < Infinity ? _lookupByKey(_parsed, axis, otherMax, true).hi + 1 : ilen
   ];
 }
 
 function getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin, otherMax) {
   let min = Infinity;
   let max = -Infinity;
-  const bounded = hasBounds(otherMin, otherMax);
   for (let i = start; i < end; ++i) {
     const parsed = _parsed[i];
-    if (bounded) {
-      const otherValue = parsed[otherAxis];
-      if (otherMin > otherValue || otherMax < otherValue) {
-        continue;
-      }
+    const otherValue = parsed[otherAxis];
+    if (otherMin > otherValue || otherMax < otherValue) {
+      continue;
     }
     const raw = parsed[scaleAxis];
-    const val = Number.isFinite(raw) ? raw : (isFinite(raw) ? +raw : NaN);
-    if (val < min) {
-      min = val;
-    }
-    if (val > max) {
-      max = val;
+    if (Number.isFinite(raw) || isFinite(raw)) {
+      const val = +raw;
+      if (val < min) {
+        min = val;
+      }
+      if (val > max) {
+        max = val;
+      }
     }
   }
   return {min, max};
@@ -614,7 +589,7 @@ export default class DatasetController {
         parsed = this.parsePrimitiveData(meta, data, start, count);
       }
       const replace = full && parsed.length === count && meta._parsed.length <= count && parsed !== data;
-      commitParsed(meta, parsed, start, count, replace, resetSorted(meta, full));
+      commitParsed(meta, parsed, start, count, replace, full);
     }
 
     if (_stacked) {
@@ -741,8 +716,7 @@ export default class DatasetController {
     let value = parsedValue === null ? NaN : parsedValue;
     const values = stack && parsed._stacks[scale.axis];
     if (stack && values) {
-      stack.values = values;
-      value = applyStack(stack.keys, values, parsedValue, this._cachedMeta.index, undefined, true);
+      value = applyStack(this.chart._sortedMetasets, values, parsedValue, this._cachedMeta.index);
     }
     range.min = Math.min(range.min, value);
     range.max = Math.max(range.max, value);
@@ -756,13 +730,13 @@ export default class DatasetController {
     const _parsed = meta._parsed;
     const sorted = meta._sorted && scale === meta.iScale;
     const otherScale = this._getOtherScale(scale);
-    const stack = createStack(canStack, meta, this.chart);
+    const stack = canUseStack(canStack, meta);
     const {min: otherMin, max: otherMax} = getUserBounds(otherScale);
     const scaleAxis = scale.axis;
     const otherAxis = otherScale.axis;
-    const [start, end] = getSortedBounds(meta, sorted, otherScale, otherAxis, otherMin, otherMax);
+    const [start, end] = getSortedBounds(meta, sorted, otherScale, otherMin, otherMax);
 
-    if (isDefaultUnstacked(this, sorted, stack, DatasetController.prototype.updateRangeFromParsed)) {
+    if (canFastMinMax(sorted, stack, this.updateRangeFromParsed === DatasetController.prototype.updateRangeFromParsed)) {
       return getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin, otherMax);
     }
 
@@ -861,7 +835,7 @@ export default class DatasetController {
       meta.dataset.draw(ctx, area, start, count);
     }
 
-    const fast = getFastPoints(this, meta, elements, start, start + count);
+    const fast = getFastPoints(this, elements, start, start + count);
     if (fast) {
       elements = fast;
       start = 0;
@@ -1096,7 +1070,7 @@ export default class DatasetController {
       // This way the once hovered element will end up with the same original shared options instance, after animation.
       options: (!active && this.getSharedOptions(options)) || options
     });
-    trackStyled(this, this._cachedMeta, element, index, active);
+    trackStyled(this, element, index, active);
   }
 
   removeHoverStyle(element, datasetIndex, index) {

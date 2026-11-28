@@ -175,14 +175,12 @@ export default class ScatterController extends DatasetController {
     const data = meta.data || [];
 
     if (!this.options.showLine) {
-      if (!data.length) {
-        return false;
-      }
-      const firstOpts = this.resolveDataElementOptions(0);
-      let max = data[0].size(firstOpts);
-      if (!firstOpts.$shared) {
-        for (let i = data.length - 1; i > 0; --i) {
-          max = Math.max(max, data[i].size(this.resolveDataElementOptions(i)));
+      let max = 0;
+      for (let i = 0; i < data.length; ++i) {
+        const opts = this.resolveDataElementOptions(i);
+        max = Math.max(max, data[i].size(opts));
+        if (opts.$shared) {
+          break;
         }
       }
       return max > 0 && max / 2;

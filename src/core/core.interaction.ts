@@ -1,7 +1,9 @@
 import {_lookupByKey, _rlookupByKey} from '../helpers/helpers.collection.js';
 import {getRelativePosition} from '../helpers/helpers.dom.js';
 import {_angleBetween, getAngleFromPoint} from '../helpers/helpers.math.js';
-import {_isPointInArea, isFinite, isNullOrUndef} from '../helpers/index.js';
+import {_isPointInArea, isFinite, isFunction} from '../helpers/index.js';
+import {_expand, _findDefined, _lookupAxis} from '../helpers/helpers.lookup.js';
+import type {LookupTable} from '../helpers/helpers.lookup.js';
 import type PrivateChart from './core.controller.js';
 import type Element from './core.element.js';
 import type {
@@ -17,9 +19,6 @@ export type Chart = PrivateChart;
 export type {ChartEvent, InteractionItem, InteractionOptions, Point};
 
 type InteractionElement = Element & VisualElement & {skip?: boolean};
-
-/** The data elements, read by the lookup helpers through their axis keys. */
-type LookupTable = Record<string, number>[];
 
 type AxisScale = ChartMeta['iScale'] & {_reversePixels?: boolean};
 
@@ -40,28 +39,6 @@ function getSortedScale(metaset: ChartMeta & {_hu?: boolean}, position: Point): 
   return metaset._sorted && !metaset._hu && len && axis !== 'r'
     && isFinite(position[axis]) && isFinite(data[0][axis]) && isFinite(data[len - 1][axis])
     ? iScale : null;
-}
-
-function expand(data: LookupTable, key: string, idx: number, step: -1 | 1): number {
-  const end = step < 0 ? 0 : data.length - 1;
-  while (idx !== end && data[idx + step][key] === data[idx][key]) {
-    idx += step;
-  }
-  return idx;
-}
-
-function findDefined(metaset: ChartMeta, start: number, step: -1 | 1): number {
-  const ds = metaset.dataset;
-  if (ds && ds.options && ds.options.spanGaps) {
-    const parsed = metaset._parsed as Record<string, unknown>[];
-    const vAxis = metaset.vScale.axis;
-    for (let i = start, ilen = parsed.length; i >= 0 && i < ilen; i += step) {
-      if (!isNullOrUndef(parsed[i][vAxis])) {
-        return i;
-      }
-    }
-  }
-  return start;
 }
 
 function pointRange(o: Record<string, number> | undefined): number {
@@ -93,7 +70,7 @@ function getSharedRange(
   if (isXY || (id === 'bar' && isNonUniformBar(c.options))) {
     return -1;
   }
-  const base = typeof el.getRange === 'function' ? el.getRange(axis) : 0;
+  const base = isFunction(el.getRange) ? el.getRange(axis) : 0;
   return base > 0 ? base + 1e-6 : -1;
 }
 
@@ -124,16 +101,18 @@ function binarySearch(
       if (axis === searchAxis) {
         const {lo, hi} = (reverse ? _rlookupByKey : _lookupByKey)(data, searchAxis, value);
         return {
-          lo: expand(data, searchAxis, findDefined(metaset, lo, -1), -1),
-          hi: expand(data, searchAxis, findDefined(metaset, hi, 1), 1)
+          lo: _expand(data, searchAxis, _findDefined(metaset, lo, -1), -1),
+          hi: _expand(data, searchAxis, _findDefined(metaset, hi, 1), 1)
         };
       }
     } else if (!useFinalPosition && (axis === searchAxis || axis === 'xy')) {
       const range = getSharedRange(metaset, data[0] as unknown as InteractionElement, searchAxis, axis === 'xy');
       if (range >= 0) {
-        return reverse
-          ? {lo: expand(data, searchAxis, _rlookupByKey(data, searchAxis, value + range).lo, -1), hi: _rlookupByKey(data, searchAxis, value - range).hi}
-          : {lo: _lookupByKey(data, searchAxis, value - range).lo, hi: _lookupByKey(data, searchAxis, value + range, true).hi};
+        const delta = reverse ? -range : range;
+        return {
+          lo: _lookupAxis(data, searchAxis, reverse, value - delta),
+          hi: _lookupAxis(data, searchAxis, reverse, value + delta, true)
+        };
       }
     }
   }
@@ -172,11 +151,9 @@ function evaluateInteractionItems(
   intersect?: boolean,
   useFinalPosition?: boolean
 ): void {
-  const metasets = chart.getSortedVisibleDatasetMetas() as ChartMeta[];
-  for (let i = 0, ilen = metasets.length; i < ilen; ++i) {
-    const {index, data} = metasets[i];
-    const {lo, hi} = binarySearch(metasets[i], axis, position, intersect, useFinalPosition);
-    evaluateRange(data as InteractionElement[], index, lo, hi, handler);
+  for (const metaset of chart.getSortedVisibleDatasetMetas() as ChartMeta[]) {
+    const {lo, hi} = binarySearch(metaset, axis, position, intersect, useFinalPosition);
+    evaluateRange(metaset.data as InteractionElement[], metaset.index, lo, hi, handler);
   }
 }
 
