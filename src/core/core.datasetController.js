@@ -196,15 +196,6 @@ function createDataContext(parent, index, element) {
   });
 }
 
-function isStackEmpty(stack) {
-  for (const key in stack) {
-    if (key.charCodeAt(0) !== 95 && Object.prototype.hasOwnProperty.call(stack, key)) {
-      return false;
-    }
-  }
-  return true;
-}
-
 function clearStacks(meta, items) {
   // Not using meta.index here, because it might be already updated if the dataset changed location
   const {controller, iScale, vScale} = meta;
@@ -233,10 +224,10 @@ function clearItemStack(parsed, axis, datasetIndex, subStack, iAxis) {
   }
   delete stack[datasetIndex];
   const visualValues = stack._visualValues;
-  if (visualValues && visualValues[datasetIndex] !== undefined) {
+  if (visualValues) {
     delete visualValues[datasetIndex];
   }
-  if (subStack && isStackEmpty(stack)) {
+  if (subStack && Object.keys(stack).every(k => k[0] === '_')) {
     const index = parsed[iAxis];
     if (subStack[index] === stack) {
       delete subStack[index];
@@ -253,13 +244,12 @@ const isDirectUpdateMode = (mode) => mode === 'reset' || mode === 'none';
 const cloneIfNotShared = (cached, shared) => shared ? cached : Object.assign({}, cached);
 const createStack = (canStack, meta, chart) => canStack && !meta.hidden && meta._stacked
   && {keys: chart._getSortedDatasetMetas(true).map(m => m.index), values: null};
-const isFiniteNum = (v) => v > -Infinity && v < Infinity;
 const hasBounds = (min, max) => min > -Infinity || max < Infinity;
 const isBinarySorted = (meta) => meta._sorted && !meta._hu;
 const isDefaultUnstacked = (c, sorted, stack, proto) => !sorted && !stack && c.updateRangeFromParsed === proto;
 const isSimpleKey = (k) => typeof k === 'string' && (/^[^.]*[^.\\]$/).test(k);
 const isLinearParse = (s) => s.parse && s.parse._lin === s.parse;
-const parseVal = (s, lin, v, i) => lin && typeof v === 'number' ? (isFiniteNum(v) ? v : null) : s.parse(v, i);
+const parseVal = (s, lin, v, i) => lin && Number.isFinite(v) ? v : s.parse(v, i);
 
 function resetSorted(meta, full) {
   if (full) {
@@ -279,18 +269,16 @@ function commitParsed(meta, parsed, start, count, replace, sorted) {
     // Grow once, instead of on every assignment below
     _parsed.length = start + count;
   }
-  for (let i = 0; i < count; ++i) {
+  for (let i = 0; i < count && (!replace || sorted); ++i) {
     const cur = parsed[i];
     if (!replace) {
       _parsed[i + start] = cur;
-    } else if (!sorted) {
-      break;
     }
     if (sorted) {
       if (cur[iAxis] === undefined) {
         meta._hu = true;
-      } else if (isNotInOrder(cur, prev, iAxis)) {
-        sorted = false;
+      } else {
+        sorted = !isNotInOrder(cur, prev, iAxis);
       }
       prev = cur;
     }
@@ -339,14 +327,12 @@ function getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin,
       }
     }
     const raw = parsed[scaleAxis];
-    const val = typeof raw === 'number' ? raw : (isFinite(raw) ? +raw : NaN);
-    if (isFiniteNum(val)) {
-      if (val < min) {
-        min = val;
-      }
-      if (val > max) {
-        max = val;
-      }
+    const val = Number.isFinite(raw) ? raw : (isFinite(raw) ? +raw : NaN);
+    if (val < min) {
+      min = val;
+    }
+    if (val > max) {
+      max = val;
     }
   }
   return {min, max};

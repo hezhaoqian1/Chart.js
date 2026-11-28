@@ -110,11 +110,11 @@ export default class PointElement extends Element<PointProps, PointOptions & Poi
   }
 }
 
-let origDraw: (typeof PointElement.prototype.draw & {_zr?: unknown}) | undefined = /* #__PURE__ */ (() => PointElement.prototype.draw)();
+let origDraw: (typeof PointElement.prototype.draw & {_zr?: unknown}) | 0 = /* #__PURE__ */ (() => PointElement.prototype.draw)();
 
 function markDraw() {
   if (origDraw) {
     origDraw._zr = origDraw;
-    origDraw = undefined;
+    origDraw = 0;
   }
 }

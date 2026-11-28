@@ -321,12 +321,12 @@ export default class LinearScaleBase extends Scale {
   }
 }
 
-/** @type {((raw: unknown, index?: number) => number | null) & {_lin?: unknown} | undefined} */
+/** @type {((raw: unknown, index?: number) => number | null) & {_lin?: unknown} | 0} */
 let origParse = /* #__PURE__ */ (() => LinearScaleBase.prototype.parse)();
 
 function markLinearParse() {
   if (origParse) {
     origParse._lin = origParse;
-    origParse = undefined;
+    origParse = 0;
   }
 }

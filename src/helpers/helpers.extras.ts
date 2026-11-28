@@ -88,7 +88,7 @@ type LookupTable = Record<string, number>[];
 
 function findDefined(parsed: LookupTable, vAxis: string, start: number, step: -1 | 1, spanGaps: unknown): number {
   if (spanGaps) {
-    for (let i = start, ilen = parsed.length; i >= 0 && i < ilen; i += step) {
+    for (let i = start; i >= 0 && i < parsed.length; i += step) {
       if (!isNullOrUndef(parsed[i][vAxis])) {
         return i;
       }
@@ -102,8 +102,7 @@ type AxisScale = ChartMeta['iScale'] & {_reversePixels?: boolean};
 function lookupPoint(points: LookupTable, iScale: AxisScale, value: number, end?: boolean): number {
   const axis = iScale.axis;
   const reverse = iScale._reversePixels;
-  const pixel = iScale.getPixelForValue(value);
-  const res = reverse ? _rlookupByKey(points, axis, pixel) : _lookupByKey(points, axis, pixel, end);
+  const res = (reverse ? _rlookupByKey : _lookupByKey)(points, axis, iScale.getPixelForValue(value), end);
   if (end) {
     return res.hi + 1;
   }

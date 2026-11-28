@@ -51,13 +51,13 @@ export default class LinearScale extends LinearScaleBase {
   }
 }
 
-/** @type {[((value: number) => number) & {_lin?: unknown}, ((decimal: number) => number) & {_dec?: unknown}] | undefined} */
+/** @type {[((value: number) => number) & {_lin?: unknown}, ((decimal: number) => number) & {_dec?: unknown}] | 0} */
 let origLin = /* #__PURE__ */ ((p) => [p.getPixelForValue, p.getPixelForDecimal])(LinearScale.prototype);
 
 function markLinear() {
   if (origLin) {
     origLin[0]._lin = origLin[0];
     origLin[1]._dec = origLin[1];
-    origLin = undefined;
+    origLin = 0;
   }
 }
