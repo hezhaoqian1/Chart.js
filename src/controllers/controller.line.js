@@ -69,15 +69,6 @@ export default class LineController extends DatasetController {
     const {dataset: line, data: points = [], _dataset} = meta;
     // @ts-ignore
     const animationsDisabled = this.chart._animationsDisabled;
-    let {start, count} = _getStartAndCountOfVisiblePoints(meta, points, animationsDisabled);
-
-    this._drawStart = start;
-    this._drawCount = count;
-
-    if (_scaleRangesChanged(meta)) {
-      start = 0;
-      count = points.length;
-    }
 
     // Update Line
     line._chart = this.chart;
@@ -94,6 +85,16 @@ export default class LineController extends DatasetController {
       animated: !animationsDisabled,
       options
     }, mode);
+
+    let {start, count} = _getStartAndCountOfVisiblePoints(meta, points, animationsDisabled);
+
+    this._drawStart = start;
+    this._drawCount = count;
+
+    if (_scaleRangesChanged(meta)) {
+      start = 0;
+      count = points.length;
+    }
 
     // Update Points
     this.updateElements(points, start, count, mode);
