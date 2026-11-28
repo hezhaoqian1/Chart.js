@@ -2,6 +2,7 @@ import {isNullOrUndef} from '../helpers/helpers.core.js';
 import {almostEquals, almostWhole, niceNum, _decimalPlaces, _setMinAndMaxByKey, sign, toRadians} from '../helpers/helpers.math.js';
 import Scale from '../core/core.scale.js';
 import {formatNumber} from '../helpers/helpers.intl.js';
+import {_fn} from '../core/core.fast.js';
 
 /**
  * Generate a set of linear ticks for an axis
@@ -321,12 +322,12 @@ export default class LinearScaleBase extends Scale {
   }
 }
 
-/** @type {((raw: unknown, index?: number) => number | null) & {_lin?: unknown} | 0} */
+/** @type {unknown} */
 let origParse = /* #__PURE__ */ (() => LinearScaleBase.prototype.parse)();
 
 function markLinearParse() {
   if (origParse) {
-    origParse._lin = origParse;
+    _fn[2] = origParse;
     origParse = 0;
   }
 }

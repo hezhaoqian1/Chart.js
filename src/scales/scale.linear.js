@@ -2,6 +2,7 @@ import {isFinite} from '../helpers/helpers.core.js';
 import LinearScaleBase from './scale.linearbase.js';
 import Ticks from '../core/core.ticks.js';
 import {toRadians} from '../helpers/index.js';
+import {_reg} from '../core/core.fast.js';
 
 export default class LinearScale extends LinearScaleBase {
 
@@ -51,13 +52,11 @@ export default class LinearScale extends LinearScaleBase {
   }
 }
 
-/** @type {[((value: number) => number) & {_lin?: unknown}, ((decimal: number) => number) & {_dec?: unknown}] | 0} */
-let origLin = /* #__PURE__ */ ((p) => [p.getPixelForValue, p.getPixelForDecimal])(LinearScale.prototype);
+/** @type {unknown[] | 0} */
+let origLin = /* #__PURE__ */ ((p = LinearScale.prototype) => [p.getPixelForValue, p.getPixelForDecimal])();
 
 function markLinear() {
   if (origLin) {
-    origLin[0]._lin = origLin[0];
-    origLin[1]._dec = origLin[1];
-    origLin = 0;
+    origLin = _reg(0, origLin);
   }
 }

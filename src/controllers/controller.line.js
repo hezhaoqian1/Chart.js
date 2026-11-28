@@ -1,12 +1,11 @@
 import DatasetController from '../core/core.datasetController.js';
+import {_fn} from '../core/core.fast.js';
 import {isNullOrUndef} from '../helpers/index.js';
 import {_int16Range, _limitValue, isNumber} from '../helpers/helpers.math.js';
 import {_getStartAndCountOfVisiblePoints, _scaleRangesChanged} from '../helpers/helpers.extras.js';
 
 function isFastLinear(scale) {
-  const px = scale.getPixelForValue;
-  const dec = scale.getPixelForDecimal;
-  return !!(px && px._lin === px && dec && dec._dec === dec && !scale._alignToPixels);
+  return scale.getPixelForValue === _fn[0] && scale.getPixelForDecimal === _fn[1] && !scale._alignToPixels;
 }
 
 function getPixel(scale, fast, val, index) {

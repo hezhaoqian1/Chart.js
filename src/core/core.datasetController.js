@@ -1,5 +1,6 @@
 import Animations, {_animationsNeedContext} from './core.animations.js';
 import defaults from './core.defaults.js';
+import {_fn} from './core.fast.js';
 import {isArray, isFinite, isNullOrUndef, isObject, valueOrDefault, resolveObjectKey, defined} from '../helpers/helpers.core.js';
 import {_lookupByKey, listenArrayEvents, unlistenArrayEvents} from '../helpers/helpers.collection.js';
 import {createContext, sign} from '../helpers/index.js';
@@ -244,7 +245,7 @@ const cloneIfNotShared = (cached, shared) => shared ? cached : Object.assign({},
 const canUseStack = (canStack, meta) => canStack && !meta.hidden && meta._stacked;
 const canFastMinMax = (sorted, stack, isDefault) => !sorted && !stack && isDefault;
 const isSimpleKey = (k) => typeof k === 'string' && (/^[^.]*[^.\\]$/).test(k);
-const isLinearParse = (s) => s.parse && s.parse._lin === s.parse;
+const isLinearParse = (s) => s.parse === _fn[2];
 const parseVal = (s, lin, v, i) => lin && Number.isFinite(v) ? v : s.parse(v, i);
 
 function commitParsed(meta, parsed, start, count, replace, full) {
@@ -293,8 +294,7 @@ function getFastPoints(controller, elements, start, end) {
   const opts = controller._sharedOptions;
   const styled = controller._cachedMeta._st;
   const type = controller.dataElementType;
-  const draw = type && type.prototype.draw;
-  const indices = opts && styled !== false && opts.radius < 0.1 && draw && draw._zr === draw ? [] : null;
+  const indices = opts && styled !== false && opts.radius < 0.1 && type && type.prototype.draw === _fn[3] ? [] : null;
   if (!styled || !styled.size) {
     return indices;
   }

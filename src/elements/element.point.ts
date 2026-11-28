@@ -1,4 +1,5 @@
 import Element from '../core/core.element.js';
+import {_reg} from '../core/core.fast.js';
 import {drawPoint, _isPointInArea} from '../helpers/helpers.canvas.js';
 import type {
   CartesianParsedData,
@@ -110,12 +111,11 @@ export default class PointElement extends Element<PointProps, PointOptions & Poi
   }
 }
 
-let origDraw: (typeof PointElement.prototype.draw & {_zr?: unknown}) | 0 = /* #__PURE__ */ (() => PointElement.prototype.draw)();
+let origPt: unknown[] | 0 = /* #__PURE__ */ ((p = PointElement.prototype) => [p.draw, p.inRange, p.getRange, p.getCenterPoint, p.inXRange, p.inYRange])();
 
 function markDraw() {
-  if (origDraw) {
-    origDraw._zr = origDraw;
+  if (origPt) {
+    origPt = _reg(3, origPt);
     (PointElement.prototype as {_pt?: number})._pt = 1;
-    origDraw = 0;
   }
 }
