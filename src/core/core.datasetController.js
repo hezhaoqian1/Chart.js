@@ -933,6 +933,8 @@ export default class DatasetController {
       // to have the 'active' element options and 'default' options to switch between
       // when interacting.
       cache[cacheKey] = Object.freeze(cloneIfNotShared(values, sharing));
+    } else if (active) {
+      cache[cacheKey] = false;
     }
 
     return values;

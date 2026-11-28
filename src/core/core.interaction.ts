@@ -25,7 +25,7 @@ type AxisScale = ChartMeta['iScale'] & {_reversePixels?: boolean};
 
 type InteractionController = ChartMeta['controller'] & {
   _sharedOptions?: Record<string, number>;
-  _cachedDataOpts?: Record<string, Record<string, number>>;
+  _cachedDataOpts?: Record<string, Record<string, number> | false>;
   dataElementType?: {id?: string};
   options?: {barThickness?: unknown, skipNull?: boolean};
 };
@@ -68,16 +68,27 @@ function pointRange(o: Record<string, number> | undefined): number {
   return o ? Math.max(abs(o.radius || 0), abs(o.hoverRadius || 0)) + abs(o.hitRadius || 0) : 0;
 }
 
+function activePointRange(c: InteractionController, st?: {size?: number} | false): number {
+  const active = c._cachedDataOpts && c._cachedDataOpts['point-active'];
+  return active === false || st === false || (!active && st && st.size) ? NaN : pointRange(active);
+}
+
 const isNonUniformBar = (o: InteractionController['options']) => o && (o.barThickness === 'flex' || o.skipNull);
 
-function getSharedRange(c: InteractionController, el: InteractionElement, axis: 'x' | 'y', isXY: boolean): number {
+function getSharedRange(
+  metaset: ChartMeta & {_st?: {size?: number} | false},
+  el: InteractionElement,
+  axis: 'x' | 'y',
+  isXY: boolean
+): number {
+  const c = metaset.controller as InteractionController;
   const shared = c._sharedOptions;
   if (!shared) {
     return -1;
   }
   const id = c.dataElementType && c.dataElementType.id;
   if (id === 'point') {
-    return Math.max(pointRange(shared), pointRange(c._cachedDataOpts && c._cachedDataOpts['point-active']));
+    return Math.max(pointRange(shared), activePointRange(c, metaset._st));
   }
   if (isXY || (id === 'bar' && isNonUniformBar(c.options))) {
     return -1;
@@ -118,7 +129,7 @@ function binarySearch(
         };
       }
     } else if (!useFinalPosition && (axis === searchAxis || axis === 'xy')) {
-      const range = getSharedRange(metaset.controller as InteractionController, data[0] as unknown as InteractionElement, searchAxis, axis === 'xy');
+      const range = getSharedRange(metaset, data[0] as unknown as InteractionElement, searchAxis, axis === 'xy');
       if (range >= 0) {
         return reverse
           ? {lo: expand(data, searchAxis, _rlookupByKey(data, searchAxis, value + range).lo, -1), hi: _rlookupByKey(data, searchAxis, value - range).hi}
