@@ -127,9 +127,7 @@ export function _getStartAndCountOfVisiblePoints(meta: ChartMeta<'line' | 'scatt
 
   if (isBinarySorted(meta) && pointCount) {
     const {iScale, vScale, _parsed} = meta;
-    const opts = (meta.dataset && meta.dataset.options)
-      || (meta.controller as {options?: {spanGaps?: boolean | number}}).options;
-    const spanGaps = opts && opts.spanGaps;
+    const spanGaps = meta.dataset && meta.dataset.options && meta.dataset.options.spanGaps;
     const axis = iScale.axis;
     const vAxis = vScale.axis;
     const {min, max, minDefined, maxDefined} = iScale.getUserBounds();
