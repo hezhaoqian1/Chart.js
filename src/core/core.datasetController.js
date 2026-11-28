@@ -286,8 +286,25 @@ function commitParsed(meta, parsed, start, count, replace, sorted) {
   meta._sorted = sorted;
 }
 
-function collectFastPoints(styled, elements, opts, start, end) {
-  const indices = [];
+const isPointType = (type) => !!type && (type.id === 'point' || !!type.prototype._pt);
+
+function trackStyled(controller, meta, element, index, active) {
+  const shared = controller._sharedOptions;
+  const styled = meta._st;
+  if (!defined(index) || !shared || styled === false || !isPointType(controller.dataElementType)) {
+    return;
+  }
+  if (!active && element.options === shared) {
+    if (styled) {
+      styled.delete(element);
+    }
+  } else {
+    (styled || (meta._st = new Map())).set(element, index);
+  }
+}
+
+function collectFastPoints(styled, elements, opts, start, end, collect) {
+  const indices = collect ? [] : null;
   styled.forEach((idx, el) => {
     const i = !el.active && el.options === opts ? -1 : (elements[idx] === el ? idx : elements.indexOf(el));
     if (i < 0) {
@@ -297,10 +314,13 @@ function collectFastPoints(styled, elements, opts, start, end) {
     if (i !== idx) {
       styled.set(el, i);
     }
-    if (i >= start && i < end) {
+    if (indices && i >= start && i < end) {
       indices.push(i);
     }
   });
+  if (!indices) {
+    return null;
+  }
   if (indices.length > 1) {
     indices.sort((a, b) => a - b);
   }
@@ -312,10 +332,11 @@ function getFastPoints(controller, meta, elements, start, end) {
   const styled = meta._st;
   const type = controller.dataElementType;
   const draw = type && type.prototype.draw;
-  if (!opts || styled === false || !(opts.radius < 0.1) || !draw || draw._zr !== draw) {
-    return null;
+  const fast = !!opts && styled !== false && opts.radius < 0.1 && !!draw && draw._zr === draw;
+  if (!styled || !styled.size) {
+    return fast ? [] : null;
   }
-  return styled && styled.size ? collectFastPoints(styled, elements, opts, start, end) : [];
+  return collectFastPoints(styled, elements, opts, start, end, fast);
 }
 
 function getSortedBounds(meta, sorted, otherScale, otherAxis, otherMin, otherMax) {
@@ -1063,15 +1084,12 @@ export default class DatasetController {
   _setStyle(element, index, mode, active) {
     element.active = active;
     const options = this.getStyle(index, active);
-    const meta = this._cachedMeta;
-    if (defined(index) && this._sharedOptions && meta._st !== false) {
-      (meta._st || (meta._st = new Map())).set(element, index);
-    }
     this._resolveAnimations(index, mode, active).update(element, {
       // When going from active to inactive, we need to update to the shared options.
       // This way the once hovered element will end up with the same original shared options instance, after animation.
       options: (!active && this.getSharedOptions(options)) || options
     });
+    trackStyled(this, this._cachedMeta, element, index, active);
   }
 
   removeHoverStyle(element, datasetIndex, index) {

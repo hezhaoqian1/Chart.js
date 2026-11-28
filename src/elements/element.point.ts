@@ -115,6 +115,7 @@ let origDraw: (typeof PointElement.prototype.draw & {_zr?: unknown}) | 0 = /* #_
 function markDraw() {
   if (origDraw) {
     origDraw._zr = origDraw;
+    (PointElement.prototype as {_pt?: number})._pt = 1;
     origDraw = 0;
   }
 }
