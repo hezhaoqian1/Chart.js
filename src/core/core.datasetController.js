@@ -205,48 +205,43 @@ function isStackEmpty(stack) {
   return true;
 }
 
-function getSubStack(meta, iScale, vScale) {
-  const chart = meta.controller.chart;
-  const stacks = chart && chart._stacks;
-  return stacks && iScale && stacks[getStackKey(iScale, vScale, meta)];
-}
-
 function clearStacks(meta, items) {
   // Not using meta.index here, because it might be already updated if the dataset changed location
-  const datasetIndex = meta.controller.index;
-  const vScale = meta.vScale;
+  const {controller, iScale, vScale} = meta;
   const axis = vScale && vScale.axis;
   if (!axis) {
     return;
   }
 
-  const iScale = meta.iScale;
-  const subStack = getSubStack(meta, iScale, vScale);
+  const datasetIndex = controller.index;
+  const stacks = controller.chart && controller.chart._stacks;
+  const subStack = stacks && iScale && stacks[getStackKey(iScale, vScale, meta)];
+  const iAxis = subStack && iScale.axis;
   items = items || meta._parsed;
   // Indexed loop: `for...of` allocates an iterator result per item until optimized
   for (let i = 0, ilen = items.length; i < ilen; ++i) {
-    const parsed = items[i];
     // An element inserted but not yet parsed has no entry and nothing to clear
-    const stack = parsed && clearItemStack(parsed._stacks, axis, datasetIndex);
-    if (stack && subStack && isStackEmpty(stack)) {
-      const index = parsed[iScale.axis];
-      if (subStack[index] === stack) {
-        delete subStack[index];
-      }
-    }
+    clearItemStack(items[i], axis, datasetIndex, subStack, iAxis);
   }
 }
 
-function clearItemStack(stacks, axis, datasetIndex) {
+function clearItemStack(parsed, axis, datasetIndex, subStack, iAxis) {
+  const stacks = parsed && parsed._stacks;
   const stack = stacks && stacks[axis];
   if (!stack || stack[datasetIndex] === undefined) {
     return;
   }
   delete stack[datasetIndex];
-  if (stack._visualValues !== undefined && stack._visualValues[datasetIndex] !== undefined) {
-    delete stack._visualValues[datasetIndex];
+  const visualValues = stack._visualValues;
+  if (visualValues && visualValues[datasetIndex] !== undefined) {
+    delete visualValues[datasetIndex];
   }
-  return stack;
+  if (subStack && isStackEmpty(stack)) {
+    const index = parsed[iAxis];
+    if (subStack[index] === stack) {
+      delete subStack[index];
+    }
+  }
 }
 
 function isNotInOrder(cur, prev, iAxis) {
@@ -320,8 +315,8 @@ function getSortedBounds(meta, sorted, otherScale, otherAxis, otherMin, otherMax
 }
 
 function getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin, otherMax) {
-  let min = Number.POSITIVE_INFINITY;
-  let max = Number.NEGATIVE_INFINITY;
+  let min = Infinity;
+  let max = -Infinity;
   const bounded = hasBounds(otherMin, otherMax);
   for (let i = start; i < end; ++i) {
     const parsed = _parsed[i];
@@ -331,13 +326,8 @@ function getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin,
         continue;
       }
     }
-    let val = parsed[scaleAxis];
-    if (typeof val !== 'number') {
-      if (!isFinite(val)) {
-        continue;
-      }
-      val = +val;
-    }
+    const raw = parsed[scaleAxis];
+    const val = typeof raw === 'number' ? raw : (isFinite(raw) ? +raw : NaN);
     if (isFiniteNum(val)) {
       if (val < min) {
         min = val;
@@ -731,7 +721,7 @@ export default class DatasetController {
     const stack = createStack(canStack, meta, this.chart);
     const {min: otherMin, max: otherMax} = getUserBounds(otherScale);
     const scaleAxis = scale.axis;
-    const otherAxis = otherScale && otherScale.axis;
+    const otherAxis = otherScale.axis;
     const [start, end] = getSortedBounds(meta, sorted, otherScale, otherAxis, otherMin, otherMax);
 
     if (isDefaultUnstacked(this, sorted, stack, DatasetController.prototype.updateRangeFromParsed)) {
@@ -1041,12 +1031,7 @@ export default class DatasetController {
     if (mode === 'none') {
       const anims = sharedOptions.$animations;
       if (anims) {
-        for (const prop of Object.keys(anims)) {
-          const anim = anims[prop];
-          if (anim) {
-            anim.cancel();
-          }
-        }
+        Object.values(anims).forEach(anim => anim && anim.cancel());
       }
       Object.assign(sharedOptions, newOptions);
     } else {

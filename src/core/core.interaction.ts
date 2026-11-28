@@ -68,18 +68,18 @@ function pointRange(o: Record<string, number> | undefined): number {
   return o ? Math.max(abs(o.radius || 0), abs(o.hoverRadius || 0)) + abs(o.hitRadius || 0) : 0;
 }
 
-const isNonUniformBar = (o: InteractionController['options']) => !!(o && (o.barThickness === 'flex' || o.skipNull));
+const isNonUniformBar = (o: InteractionController['options']) => o && (o.barThickness === 'flex' || o.skipNull);
 
 function getSharedRange(c: InteractionController, el: InteractionElement, axis: 'x' | 'y', isXY: boolean): number {
-  if (!c._sharedOptions) {
+  const shared = c._sharedOptions;
+  if (!shared) {
     return -1;
   }
   const id = c.dataElementType && c.dataElementType.id;
   if (id === 'point') {
-    return Math.max(pointRange(c._sharedOptions), pointRange(c._cachedDataOpts && c._cachedDataOpts['point-active']));
+    return Math.max(pointRange(shared), pointRange(c._cachedDataOpts && c._cachedDataOpts['point-active']));
   }
-  const o = c.options;
-  if (isXY || (id === 'bar' && isNonUniformBar(o))) {
+  if (isXY || (id === 'bar' && isNonUniformBar(c.options))) {
     return -1;
   }
   const base = typeof el.getRange === 'function' ? el.getRange(axis) : 0;
@@ -298,8 +298,8 @@ function getNearestItems(
   let items: InteractionItem[] = [];
   let minDistance = Infinity;
   let dsStart = 0;
-  const useX = axis.indexOf('x') !== -1;
-  const useY = axis.indexOf('y') !== -1;
+  const useX = axis.includes('x');
+  const useY = axis.includes('y');
 
   function evaluationFunc(element: InteractionElement, datasetIndex: number, index: number) {
     const inRange = element.inRange(position.x, position.y, useFinalPosition);
@@ -330,10 +330,9 @@ function getNearestItems(
   }
 
   const getMinDist = () => minDistance;
-  const metasets = chart.getSortedVisibleDatasetMetas() as ChartMeta[];
-  for (let i = 0, ilen = metasets.length; i < ilen; ++i) {
+  for (const metaset of chart.getSortedVisibleDatasetMetas() as ChartMeta[]) {
     dsStart = items.length;
-    searchNearestXY(metasets[i], position, getMinDist, evaluationFunc);
+    searchNearestXY(metaset, position, getMinDist, evaluationFunc);
     if (items.length - dsStart > 1) {
       items.push(...items.splice(dsStart).sort((a, b) => a.index - b.index));
     }
