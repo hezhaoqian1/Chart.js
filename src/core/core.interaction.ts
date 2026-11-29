@@ -48,13 +48,24 @@ function getSortedScale(metaset: SortedMeta, position: Point): AxisScale | null 
     ? iScale : null;
 }
 
+type StyledMap = Map<{options?: Record<string, number>}, number>;
+
 function pointRange(o: Record<string, number> | undefined): number {
   return o ? Math.max(abs(o.radius || 0), abs(o.hoverRadius || 0)) + abs(o.hitRadius || 0) : 0;
 }
 
-function activePointRange(c: InteractionController, id: string | undefined, st?: {size?: number} | false): number {
+function activePointRange(c: InteractionController, id: string | undefined, st?: StyledMap | false): number {
   const active = id ? c._cachedDataOpts && c._cachedDataOpts[id + '-active'] : false;
-  return active === false || st === false || (!active && st && st.size) ? NaN : pointRange(active);
+  if (active === false || st === false || (!active && st && st.size)) {
+    return NaN;
+  }
+  let max = pointRange(active);
+  if (st) {
+    st.forEach((_, el) => {
+      max = Math.max(max, pointRange(el.options));
+    });
+  }
+  return max;
 }
 
 const isNonUniformBar = (o: InteractionController['options']) => o && (o.barThickness === 'flex' || o.skipNull);
@@ -62,7 +73,7 @@ const isDefaultPointHit = (el: InteractionElement) =>
   el.inRange === _fn[4] && el.getRange === _fn[5] && el.inXRange === _fn[7] && el.inYRange === _fn[8];
 
 function getSharedRange(
-  metaset: ChartMeta & {_st?: {size?: number} | false},
+  metaset: ChartMeta & {_st?: StyledMap | false},
   el: InteractionElement,
   axis: 'x' | 'y',
   isXY: boolean
