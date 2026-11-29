@@ -1,4 +1,5 @@
 import Animations, {_animationsNeedContext} from './core.animations.js';
+import animator from './core.animator.js';
 import defaults from './core.defaults.js';
 import {_fn} from './core.fast.js';
 import {isArray, isFinite, isNullOrUndef, isObject, valueOrDefault, resolveObjectKey, defined} from '../helpers/helpers.core.js';
@@ -275,6 +276,18 @@ function commitParsed(meta, parsed, start, count, replace, full) {
     }
   }
   meta._sorted = sorted;
+}
+
+function cancelSharedAnims(chart, sharedOptions) {
+  const anims = sharedOptions.$animations;
+  if (!anims) {
+    return;
+  }
+  Object.values(anims).forEach(a => a && a.cancel());
+  const entry = animator._charts.get(chart);
+  if (entry && entry.items.length && !(entry.items = entry.items.filter(a => a._active)).length) {
+    entry.running = false;
+  }
 }
 
 function trackStyled(controller, element, index, active) {
@@ -1071,15 +1084,13 @@ export default class DatasetController {
     if (!sharedOptions || mode === 'reset') {
       return;
     }
-    if (mode === 'none') {
-      const anims = sharedOptions.$animations;
-      if (anims) {
-        Object.values(anims).forEach(anim => anim && anim.cancel());
-      }
-      Object.assign(sharedOptions, newOptions);
-    } else {
-      this._resolveAnimations(undefined, mode).update(sharedOptions, newOptions);
+    const anims = mode !== 'none' && !this.chart._animationsDisabled && this._resolveAnimations(undefined, mode);
+    if (anims && (!anims._properties || anims._properties.size)) {
+      anims.update(sharedOptions, newOptions);
+      return;
     }
+    cancelSharedAnims(this.chart, sharedOptions);
+    Object.assign(sharedOptions, newOptions);
   }
 
   /**
