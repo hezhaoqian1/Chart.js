@@ -193,4 +193,37 @@ describe('Stacked sliding-window chart._stacks bucket cleanup regressions', func
     expect(chart.getDatasetMeta(0).data[0].y).toBeCloseTo(yScale.getPixelForValue(40), 4);
     expect(chart.getDatasetMeta(1).data[0].y).toBeCloseTo(yScale.getPixelForValue(75), 4);
   });
+
+  it('should prune empty buckets when logarithmic scale parses 0 as undefined in stacked sliding windows', function() {
+    const chart = window.acquireChart({
+      type: 'line',
+      data: {
+        datasets: [
+          {label: 'LogZero', data: [{x: 0, y: 0}, {x: 1, y: 10}]},
+          {label: 'LogPos', data: [{x: 0, y: 5}, {x: 1, y: 15}]},
+        ],
+      },
+      options: {
+        animation: false,
+        scales: {
+          x: {type: 'linear'},
+          y: {type: 'logarithmic', stacked: true},
+        },
+      },
+    });
+
+    for (let x = 2; x < 52; x++) {
+      chart.data.datasets[0].data.push({x, y: 0});
+      chart.data.datasets[0].data.shift();
+      chart.data.datasets[1].data.push({x, y: 5});
+      chart.data.datasets[1].data.shift();
+      chart.update('none');
+    }
+
+    const {subStack} = getSingleSubStack(chart);
+    expect(Object.keys(subStack).length).toBe(2);
+    expect(hasBucket(subStack, 0)).toBe(false);
+    expect(hasBucket(subStack, 50)).toBe(true);
+    expect(hasBucket(subStack, 51)).toBe(true);
+  });
 });

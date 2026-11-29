@@ -215,7 +215,7 @@ function clearStacks(meta, items) {
 function clearItemStack(parsed, axis, datasetIndex, subStack, iAxis) {
   const stacks = parsed && parsed._stacks;
   const stack = stacks && stacks[axis];
-  if (!stack || stack[datasetIndex] === undefined) {
+  if (!stack || !(datasetIndex in stack)) {
     return;
   }
   delete stack[datasetIndex];
