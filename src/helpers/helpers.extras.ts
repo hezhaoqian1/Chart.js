@@ -110,9 +110,9 @@ export function _getStartAndCountOfVisiblePoints(meta: ChartMeta<'line' | 'scatt
     }
     if (maxDefined) {
       let end = Math.max(
-        _lookupAxis(_parsed as unknown as LookupTable, axis, false, max, true) + 1,
-        animationsDisabled ? 0 : _lookupAxis(points as unknown as LookupTable, axis, reverse, iScale.getPixelForValue(max), true) + 1);
-      end = _findDefined(meta, end - 1, 1) + 1;
+        _lookupAxis(_parsed as unknown as LookupTable, axis, false, max, true),
+        animationsDisabled ? -1 : _lookupAxis(points as unknown as LookupTable, axis, reverse, iScale.getPixelForValue(max), true));
+      end = _findDefined(meta, end, 1) + 1;
       count = _limitValue(end, start, pointCount) - start;
     } else {
       count = pointCount - start;

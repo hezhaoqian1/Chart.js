@@ -31,20 +31,7 @@ function skipOutside(points, start, end, active) {
   }
 }
 
-function setDirectXY(point, ix, iy) {
-  const px = point.x;
-  const py = point.y;
-  if (px === undefined || px !== ix) {
-    point.x = ix;
-  }
-  if (py === undefined || py !== iy) {
-    point.y = iy;
-  }
-}
-
-function getXYMode(direct, iAxis, vAxis) {
-  return direct && (iAxis === 'x' && vAxis === 'y' ? 1 : iAxis === 'y' && vAxis === 'x' ? 2 : 0);
-}
+const isDirectXY = (direct, iAxis, vAxis) => direct && iAxis === 'x' && vAxis === 'y';
 
 function getPrevParsed(ctrl, parsedArr, checkGap, s) {
   return checkGap && s > 0 && (parsedArr ? parsedArr[s - 1] : ctrl.getParsed(s - 1));
@@ -52,7 +39,12 @@ function getPrevParsed(ctrl, parsedArr, checkGap, s) {
 
 function setXYSkip(properties, xy, iAxis, vAxis, iPixel, vPixel, nullData) {
   if (xy) {
-    setDirectXY(properties, xy === 1 ? iPixel : vPixel, xy === 1 ? vPixel : iPixel);
+    if (properties.x !== iPixel) {
+      properties.x = iPixel;
+    }
+    if (properties.y !== vPixel) {
+      properties.y = vPixel;
+    }
   } else {
     properties[iAxis] = iPixel;
     properties[vAxis] = vPixel;
@@ -60,10 +52,10 @@ function setXYSkip(properties, xy, iAxis, vAxis, iPixel, vPixel, nullData) {
   properties.skip = isNaN(iPixel) || isNaN(vPixel) || nullData;
 }
 
-function finishPoint(ctrl, properties, point, parsed, i, mode, direct, segment, data, includeOptions, sharedOptions) {
+function finishPoint(ctrl, properties, point, parsed, i, mode, segment, _dataset, includeOptions, sharedOptions) {
   if (segment) {
     properties.parsed = parsed;
-    properties.raw = data[i];
+    properties.raw = _dataset.data[i];
   }
   if (includeOptions) {
     if (!sharedOptions) {
@@ -72,13 +64,13 @@ function finishPoint(ctrl, properties, point, parsed, i, mode, direct, segment, 
       properties.options = sharedOptions;
     }
   }
-  if (!direct) {
+  if (properties !== point) {
     ctrl.updateElement(point, i, properties, mode);
   }
 }
 
-function updatePoints(ctrl, points, s, e, mode, direct, parsedArr, sharedOptions, includeOptions) {
-  const {iScale, vScale, _stacked, _dataset} = ctrl._cachedMeta;
+function updatePoints(ctrl, meta, points, s, e, mode, direct, parsedArr, sharedOptions, includeOptions) {
+  const {iScale, vScale, _stacked, _dataset} = meta;
   const iAxis = iScale.axis;
   const vAxis = vScale.axis;
   const {spanGaps, segment} = ctrl.options;
@@ -86,8 +78,7 @@ function updatePoints(ctrl, points, s, e, mode, direct, parsedArr, sharedOptions
   const reset = mode === 'reset';
   const iFast = isFastLinear(iScale);
   const vFast = isFastLinear(vScale);
-  const xy = getXYMode(direct, iAxis, vAxis);
-  const data = _dataset.data;
+  const xy = isDirectXY(direct, iAxis, vAxis);
   let prevParsed = getPrevParsed(ctrl, parsedArr, checkGap, s);
   let basePixel;
 
@@ -102,7 +93,7 @@ function updatePoints(ctrl, points, s, e, mode, direct, parsedArr, sharedOptions
       : getPixel(vScale, vFast, _stacked ? ctrl.applyStack(vScale, parsed, _stacked) : parsed[vAxis], i);
     setXYSkip(properties, xy, iAxis, vAxis, iPixel, vPixel, nullData);
     properties.stop = checkGap && i > 0 && Math.abs(parsed[iAxis] - prevParsed[iAxis]) > spanGaps;
-    finishPoint(ctrl, properties, point, parsed, i, mode, direct, segment, data, includeOptions, sharedOptions);
+    finishPoint(ctrl, properties, point, parsed, i, mode, segment, _dataset, includeOptions, sharedOptions);
     prevParsed = parsed;
   }
 }
@@ -114,8 +105,9 @@ export function updateLineDataset(ctrl, mode, keepLine) {
   // @ts-ignore
   const animationsDisabled = chart._animationsDisabled;
   const showLine = ctrlOptions.showLine;
+  const hasEl = ctrl.datasetElementType;
   if (keepLine || showLine) {
-    if (!keepLine && !ctrl.datasetElementType) {
+    if (!keepLine && !hasEl) {
       ctrl.addElements();
     }
     const {dataset: line, _dataset} = meta;
@@ -129,7 +121,7 @@ export function updateLineDataset(ctrl, mode, keepLine) {
     }
     options.segment = ctrlOptions.segment;
     ctrl.updateElement(line, undefined, {animated: !animationsDisabled, options}, mode);
-  } else if (ctrl.datasetElementType) {
+  } else if (hasEl) {
     delete meta.dataset;
     ctrl.datasetElementType = false;
   }
@@ -159,7 +151,7 @@ export function updateLineElements(ctrl, points, start, count, mode) {
     const direct = isDirect(ctrl.chart._animationsDisabled, mode);
     // @ts-ignore
     const parsedArr = ctrl.getParsed === DatasetController.prototype.getParsed && meta._parsed;
-    updatePoints(ctrl, points, s, e, mode, direct, parsedArr, sharedOptions, includeOptions);
+    updatePoints(ctrl, meta, points, s, e, mode, direct, parsedArr, sharedOptions, includeOptions);
   }
 }
 

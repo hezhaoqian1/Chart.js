@@ -14,7 +14,8 @@ export function _expand(data: LookupTable, key: string, idx: number, step: -1 | 
 
 export function _findDefined(meta: ChartMeta, start: number, step: -1 | 1): number {
   const ds = meta.dataset;
-  if (ds && ds.options && ds.options.spanGaps) {
+  const opts = ds && ds.options;
+  if (opts && opts.spanGaps) {
     const parsed = meta._parsed as Record<string, unknown>[];
     const vAxis = meta.vScale.axis;
     for (let i = start; i >= 0 && i < parsed.length; i += step) {

@@ -203,7 +203,8 @@ function clearStacks(meta, items) {
   }
 
   const datasetIndex = controller.index;
-  const stacks = controller.chart && controller.chart._stacks;
+  const chart = controller.chart;
+  const stacks = chart && chart._stacks;
   const subStack = stacks && iScale && stacks[getStackKey(iScale, vScale, meta)];
   const iAxis = subStack && iScale.axis;
   items = items || meta._parsed;
@@ -278,13 +279,11 @@ function commitParsed(meta, parsed, start, count, replace, full) {
   meta._sorted = sorted;
 }
 
-function cancelSharedAnims(chart, sharedOptions) {
-  const anims = sharedOptions.$animations;
-  if (!anims) {
-    return;
+function cancelSharedAnims(chart, anims) {
+  const entry = anims && animator._charts.get(chart);
+  if (anims) {
+    Object.values(anims).forEach(a => a && a.cancel());
   }
-  Object.values(anims).forEach(a => a && a.cancel());
-  const entry = animator._charts.get(chart);
   if (entry && entry.items.length && !(entry.items = entry.items.filter(a => a._active)).length) {
     entry.running = false;
   }
@@ -304,9 +303,8 @@ function trackStyled(controller, element, index, active) {
   }
 }
 
-function getFastPoints(controller, elements, start, end) {
+function getFastPoints(controller, styled, elements, start, end) {
   const opts = controller._sharedOptions;
-  const styled = controller._cachedMeta._st;
   const type = controller.dataElementType;
   const indices = opts && styled !== false && opts.radius < 0.1 && type && type.prototype.draw === _fn[3] ? [] : null;
   if (!styled || !styled.size) {
@@ -371,21 +369,20 @@ function getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin,
 }
 
 function hasZoomBounds(meta) {
-  const b = meta._scaleRanges && meta.iScale && getUserBounds(meta.iScale);
+  const iScale = meta._scaleRanges && meta.iScale;
+  const b = iScale && getUserBounds(iScale);
   return !!(b && (b.min > -Infinity || b.max < Infinity));
 }
 
 function insertSynced(controller, start, count, reset) {
   const iScale = !controller._parsing && reset && controller._cachedMeta.iScale;
   const labels = iScale && iScale._labels;
-  const len = labels ? labels.length : -1;
+  const len = labels && labels.length;
   controller._insertElements(start, count, reset);
-  if (iScale && iScale._labels) {
-    if (len < 0) {
-      iScale._labels = undefined;
-    } else {
-      labels.length = len;
-    }
+  if (labels) {
+    labels.length = len;
+  } else if (iScale && iScale._labels) {
+    iScale._labels = undefined;
   }
 }
 
@@ -550,7 +547,6 @@ export default class DatasetController {
       if (Object.isExtensible(data)) {
         listenArrayEvents(data, this);
       }
-      this._syncList = [];
       this._data = data;
       this._objectData = undefined;
     }
@@ -620,10 +616,11 @@ export default class DatasetController {
     let parsed;
 
     if (this._parsing === false) {
+      const opts = this.chart.options;
       meta._parsed = data;
       meta._sorted = true;
       meta._hu = false;
-      meta._un = !(this.chart.options && this.chart.options.normalized);
+      meta._un = !(opts && opts.normalized);
       parsed = data;
     } else {
       if (isArray(data[start])) {
@@ -802,7 +799,7 @@ export default class DatasetController {
     }
     if (sorted) {
       // in the sorted case, find first non-skipped value from other end of array
-      for (i = _parsed.length - 1; i >= 0; --i) {
+      for (i = end - 1; i >= 0; --i) {
         parsed = _parsed[i];
         if (!skipParsed(parsed, scaleAxis, otherAxis, otherMin, otherMax)) {
           this.updateRangeFromParsed(range, scale, parsed, stack);
@@ -881,7 +878,7 @@ export default class DatasetController {
       meta.dataset.draw(ctx, area, start, count);
     }
 
-    const fast = getFastPoints(this, elements, start, start + count);
+    const fast = getFastPoints(this, meta._st, elements, start, start + count);
     if (fast) {
       elements = fast;
       start = 0;
@@ -1095,7 +1092,7 @@ export default class DatasetController {
       anims.update(sharedOptions, newOptions);
       return;
     }
-    cancelSharedAnims(this.chart, sharedOptions);
+    cancelSharedAnims(this.chart, sharedOptions.$animations);
     Object.assign(sharedOptions, newOptions);
   }
 

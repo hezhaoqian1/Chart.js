@@ -55,7 +55,8 @@ function pointRange(o: Record<string, number> | undefined): number {
 }
 
 function activePointRange(c: InteractionController, id: string | undefined, st?: StyledMap | false): number {
-  const active = id ? c._cachedDataOpts && c._cachedDataOpts[id + '-active'] : false;
+  const opts = c._cachedDataOpts;
+  const active = id ? opts && opts[id + '-active'] : false;
   if (active === false || st === false || (!active && st && st.size)) {
     return NaN;
   }
@@ -83,7 +84,8 @@ function getSharedRange(
   if (!shared) {
     return -1;
   }
-  const id = c.dataElementType && c.dataElementType.id;
+  const type = c.dataElementType;
+  const id = type && type.id;
   if (el._pt) {
     return isDefaultPointHit(el) ? Math.max(pointRange(shared), activePointRange(c, id, metaset._st)) : -1;
   }
