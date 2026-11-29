@@ -38,6 +38,9 @@ type SortedMeta = ChartMeta & {_hu?: boolean, _pr?: boolean, _ax?: number, _un?:
 const isSortedReady = (m: SortedMeta) =>
   m._sorted && !m._hu && !m._pr && !m._un && (!m._ax || (m._ax < 2 && !animator.has(m.controller.chart as unknown as Chart) && !(m._ax = 0)));
 
+const isMonotonic = (s: AxisScale, p: LookupTable | undefined, axis: string) =>
+  s.type !== 'logarithmic' || !!(p && p[0] && p[0][axis] > 0);
+
 function getSortedScale(metaset: SortedMeta, position: Point): AxisScale | null {
   const data = metaset.data as unknown as LookupTable;
   const len = data.length;
@@ -45,6 +48,7 @@ function getSortedScale(metaset: SortedMeta, position: Point): AxisScale | null 
   const axis = iScale && iScale.axis;
   return isSortedReady(metaset) && len && axis !== 'r'
     && isFinite(position[axis]) && isFinite(data[0][axis]) && isFinite(data[len - 1][axis])
+    && isMonotonic(iScale, metaset._parsed as unknown as LookupTable, axis)
     ? iScale : null;
 }
 
