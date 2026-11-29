@@ -148,7 +148,7 @@ describe('Proposal B: shared LineController & ScatterController guards', functio
       expect(meta.data[5].y).toBeCloseTo(chart.scales.y.getPixelForValue(90), 6);
     });
 
-    it('should mark out-of-window ScatterController points skip=true when showLine is true', function() {
+    it('should keep out-of-window ScatterController points skip=false even when showLine is true', function() {
       const chart = acquireZoomedChart('scatter', {showLine: true});
       const meta = chart.getDatasetMeta(0);
 
@@ -164,22 +164,22 @@ describe('Proposal B: shared LineController & ScatterController guards', functio
       expect(meta.controller._drawCount).toBe(4);
 
       for (const idx of [0, 1, 2, 7, 8, 9]) {
-        expect(meta.data[idx].skip).toBe(true);
+        expect(meta.data[idx].skip).toBe(false);
       }
       for (const idx of [3, 4, 5, 6]) {
         expect(meta.data[idx].skip).toBe(false);
         expect(meta.data[idx].y).toBeCloseTo(chart.scales.y.getPixelForValue(replaced[idx].y), 6);
       }
 
-      // In-place update keeps out-of-window points skipped and updates visible window.
+      // In-place update keeps out-of-window points unskipped and updates visible window.
       replaced[5].y = 85;
       chart.update('none');
       for (const idx of [0, 1, 2, 7, 8, 9]) {
-        expect(meta.data[idx].skip).toBe(true);
+        expect(meta.data[idx].skip).toBe(false);
       }
       expect(meta.data[5].y).toBeCloseTo(chart.scales.y.getPixelForValue(85), 6);
 
-      // Zooming out changes scale ranges and clears skip on previously clipped points.
+      // Zooming out changes scale ranges and keeps all points unskipped.
       chart.options.scales.x.min = 0;
       chart.options.scales.x.max = 9;
       chart.update('none');
@@ -187,8 +187,7 @@ describe('Proposal B: shared LineController & ScatterController guards', functio
         expect(meta.data[i].skip).toBe(false);
       }
 
-      // Zooming back in resets skip=false (_scaleRangesChanged === true); a subsequent default update()
-      // with animation: false (directUpdate === true) must re-mark out-of-window points skip=true.
+      // Zooming back in and updating with default mode keeps out-of-window points skip=false (upstream parity).
       chart.options.scales.x.min = 4;
       chart.options.scales.x.max = 6;
       chart.update('none');
@@ -198,7 +197,7 @@ describe('Proposal B: shared LineController & ScatterController guards', functio
       replaced[5].y = 90;
       chart.update();
       for (const idx of [0, 1, 2, 7, 8, 9]) {
-        expect(meta.data[idx].skip).toBe(true);
+        expect(meta.data[idx].skip).toBe(false);
       }
       expect(meta.data[5].y).toBeCloseTo(chart.scales.y.getPixelForValue(90), 6);
     });

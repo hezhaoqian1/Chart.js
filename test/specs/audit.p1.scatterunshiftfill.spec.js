@@ -26,8 +26,12 @@ describe('P1: Zoomed ScatterController showLine out-of-window skip and area fill
     expect(meta.controller._drawCount).toBe(count);
     const end = start + count;
     for (let i = 0; i < meta.data.length; ++i) {
+      const pt = meta.data[i];
       const expected = i < start || i >= end ? skipOutOfWindow : false;
-      expect(meta.data[i].skip).toBe(expected);
+      expect(pt.skip).toBe(expected);
+      expect(Number.isFinite(pt.x)).toBe(true);
+      expect(Number.isFinite(pt.y)).toBe(true);
+      expect(pt.options).toBeDefined();
     }
   }
 
@@ -62,7 +66,7 @@ describe('P1: Zoomed ScatterController showLine out-of-window skip and area fill
   }
 
   for (const parsing of [true, false]) {
-    it(`should preserve area fill and mark unshifted out-of-window point skip=true (parsing: ${parsing})`, function() {
+    it(`should preserve area fill and keep unshifted out-of-window point skip=false (parsing: ${parsing})`, function() {
       const data = makeData([0, 1, 2, 3, 4, 5], 10);
       const chart = acquireZoomedScatter(data, {}, {parsing});
       const meta = chart.getDatasetMeta(0);
@@ -76,10 +80,10 @@ describe('P1: Zoomed ScatterController showLine out-of-window skip and area fill
 
       // Pixel check first so RED failure directly exposes the vanished area fill before Commit #30.
       expectPureRed(samplePixel(chart, 2.5, 5));
-      expectWindowSkips(meta, 1, 5, true);
+      expectWindowSkips(meta, 1, 5, false);
     });
 
-    it(`should preserve area fill and mark out-of-window endpoints skip=true after splice and push (parsing: ${parsing})`, function() {
+    it(`should preserve area fill and keep out-of-window endpoints skip=false after splice and push (parsing: ${parsing})`, function() {
       const data = makeData([0, 1, 2, 3, 4, 5], 10);
       const chart = acquireZoomedScatter(data, {}, {parsing});
       const meta = chart.getDatasetMeta(0);
@@ -90,13 +94,13 @@ describe('P1: Zoomed ScatterController showLine out-of-window skip and area fill
       chart.update();
 
       expectPureRed(samplePixel(chart, 2.5, 5));
-      expectWindowSkips(meta, 1, 5, true);
+      expectWindowSkips(meta, 1, 5, false);
 
       data.push({x: 10, y: 10});
       chart.update();
 
       expectPureRed(samplePixel(chart, 2.5, 5));
-      expectWindowSkips(meta, 1, 5, true);
+      expectWindowSkips(meta, 1, 5, false);
     });
 
     it(`should render area fill immediately after unshifting while showLine is false and toggling showLine to true (parsing: ${parsing})`, function() {
@@ -107,25 +111,25 @@ describe('P1: Zoomed ScatterController showLine out-of-window skip and area fill
       expect(meta.dataset).toBeNull();
       expect(isPureRed(samplePixel(chart, 2.5, 5))).toBe(false);
 
-      // Unshift while showLine is false: skipRange must not run and no area fill is drawn.
+      // Unshift while showLine is false: out-of-window endpoints initialize cleanly and no area fill is drawn.
       data.unshift({x: -1, y: 10});
       chart.update();
 
       expect(meta.dataset).toBeNull();
       expect(meta.controller._drawStart).toBe(1);
       expect(meta.controller._drawCount).toBe(5);
-      expect(meta.data[0].skip).not.toBe(true);
+      expect(meta.data[0].skip).toBe(false);
       expect(meta.data[meta.data.length - 1].skip).toBe(false);
       expect(isPureRed(samplePixel(chart, 2.5, 5))).toBe(false);
 
-      // Toggle showLine and fill on: out-of-window points must be skipped so area fill renders immediately.
+      // Toggle showLine and fill on: out-of-window points remain initialized with skip=false and area fill renders immediately.
       chart.data.datasets[0].showLine = true;
       chart.data.datasets[0].fill = 'origin';
       chart.update();
 
       expect(meta.dataset instanceof Chart.elements.LineElement).toBe(true);
       expectPureRed(samplePixel(chart, 2.5, 5));
-      expectWindowSkips(meta, 1, 5, true);
+      expectWindowSkips(meta, 1, 5, false);
     });
 
     it(`should NOT run skipRange or clobber out-of-window skip=false when showLine is false (parsing: ${parsing})`, function() {

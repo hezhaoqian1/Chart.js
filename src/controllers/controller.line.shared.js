@@ -22,10 +22,12 @@ function skipRange(points, start, end) {
   }
 }
 
-function skipReset(points, start, count, mode, skip) {
-  if (mode === 'reset' && skip) {
+const isDirect = (disabled, mode) => disabled || mode === 'reset' || mode === 'none';
+
+function skipOutside(points, start, end, active) {
+  if (active) {
     skipRange(points, 0, start);
-    skipRange(points, start + count, points.length);
+    skipRange(points, end, points.length);
   }
 }
 
@@ -138,27 +140,23 @@ export function updateLineDataset(ctrl, mode, keepLine) {
     start = 0;
     count = points.length;
   }
-  skipReset(points, start, count, mode, keepLine || showLine);
+  skipOutside(points, start, start + count, keepLine && isDirect(animationsDisabled, mode));
   ctrl.updateElements(points, start, count, mode);
 }
 
-export function updateLineElements(ctrl, points, start, count, mode, skipOut) {
+export function updateLineElements(ctrl, points, start, count, mode) {
   const meta = ctrl._cachedMeta;
   const {sharedOptions, includeOptions} = ctrl._getSharedOptions(start, mode);
+  const pointsCount = points.length;
   if (meta._fs) {
     start = 0;
-    count = points.length;
+    count = pointsCount;
   }
-  const pointsCount = points.length;
   const s = _limitValue(start, 0, pointsCount);
   const e = _limitValue(start + count, s, pointsCount);
-  // @ts-ignore
-  const direct = ctrl.chart._animationsDisabled || mode === 'reset' || mode === 'none';
-  if (skipOut && direct && mode !== 'reset') {
-    skipRange(points, 0, s);
-    skipRange(points, e, pointsCount);
-  }
   if (s < e) {
+    // @ts-ignore
+    const direct = isDirect(ctrl.chart._animationsDisabled, mode);
     // @ts-ignore
     const parsedArr = ctrl.getParsed === DatasetController.prototype.getParsed && meta._parsed;
     updatePoints(ctrl, points, s, e, mode, direct, parsedArr, sharedOptions, includeOptions);
