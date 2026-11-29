@@ -36,7 +36,7 @@ const abs = Math.abs;
 type SortedMeta = ChartMeta & {_hu?: boolean, _pr?: boolean, _ax?: number, _un?: boolean};
 
 const isSortedReady = (m: SortedMeta) =>
-  m._sorted && !m._hu && !m._pr && (!m._ax || (m._ax < 2 && !animator.has(m.controller.chart as unknown as Chart) && !(m._ax = 0)));
+  m._sorted && !m._hu && !m._pr && !m._un && (!m._ax || (m._ax < 2 && !animator.has(m.controller.chart as unknown as Chart) && !(m._ax = 0)));
 
 function getSortedScale(metaset: SortedMeta, position: Point): AxisScale | null {
   const data = metaset.data as unknown as LookupTable;
@@ -69,11 +69,11 @@ function activePointRange(c: InteractionController, id: string | undefined, st?:
 }
 
 const isNonUniformBar = (o: InteractionController['options']) => o && (o.barThickness === 'flex' || o.skipNull);
-const isDefaultPointHit = (el: InteractionElement, un?: boolean) =>
-  !un && el.inRange === _fn[4] && el.getRange === _fn[5] && el.inXRange === _fn[7] && el.inYRange === _fn[8];
+const isDefaultPointHit = (el: InteractionElement) =>
+  el.inRange === _fn[4] && el.getRange === _fn[5] && el.inXRange === _fn[7] && el.inYRange === _fn[8];
 
 function getSharedRange(
-  metaset: SortedMeta & {_st?: StyledMap | false},
+  metaset: ChartMeta & {_st?: StyledMap | false},
   el: InteractionElement,
   axis: 'x' | 'y',
   isXY: boolean
@@ -85,7 +85,7 @@ function getSharedRange(
   }
   const id = c.dataElementType && c.dataElementType.id;
   if (el._pt) {
-    return isDefaultPointHit(el, metaset._un) ? Math.max(pointRange(shared), activePointRange(c, id, metaset._st)) : -1;
+    return isDefaultPointHit(el) ? Math.max(pointRange(shared), activePointRange(c, id, metaset._st)) : -1;
   }
   if (isXY || id !== 'bar' || isNonUniformBar(c.options)) {
     return -1;
@@ -248,7 +248,7 @@ function searchNearestXY(
   const {index, data} = metaset;
   const iScale = getSortedScale(metaset, position);
   const first = data[0] as InteractionElement;
-  if (!iScale || (metaset as SortedMeta)._un || !first._pt || first.getCenterPoint !== _fn[6]) {
+  if (!iScale || !first._pt || first.getCenterPoint !== _fn[6]) {
     evaluateRange(data as InteractionElement[], index, 0, data.length - 1, evaluate);
     return;
   }

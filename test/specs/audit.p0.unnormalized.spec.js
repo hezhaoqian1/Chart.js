@@ -290,6 +290,38 @@ describe('P0/P1: parsing: false without normalized: true interaction and getSort
     expectSingleHit(chart.getElementsAtEventForMode(evt, 'nearest', {axis: 'xy', intersect: false}, false), 0, 2);
   });
 
+  it('P1-4: should hit unsorted bars and !intersect modes on parsing: false without normalized: true', function() {
+    const xs = [0, 100, 50, 10, 90, 20, 80, 30, 70, 40, 60, 5, 95, 15, 85, 25, 75, 35, 65, 45];
+    const chart = window.acquireChart({
+      type: 'bar',
+      data: {
+        datasets: [{
+          label: 'UnsortedBars',
+          data: xs.map((x, i) => ({x, y: 10 + (i % 5)})),
+          barThickness: 4
+        }]
+      },
+      options: {
+        animation: false,
+        responsive: false,
+        parsing: false,
+        scales: {
+          x: {type: 'linear', min: 0, max: 100},
+          y: {type: 'linear', min: 0, max: 20}
+        }
+      }
+    }, {canvas: {width: 400, height: 200}});
+
+    const el = chart.getDatasetMeta(0).data[2]; // x = 50
+    const evt = {native: null, x: el.x, y: (el.y + el.base) / 2};
+    expectSingleHit(chart.getElementsAtEventForMode(evt, 'point', {axis: 'x', intersect: true}, false), 0, 2);
+    expectSingleHit(chart.getElementsAtEventForMode(evt, 'nearest', {axis: 'x', intersect: true}, false), 0, 2);
+    expectSingleHit(chart.getElementsAtEventForMode(evt, 'nearest', {axis: 'x', intersect: false}, false), 0, 2);
+    expectSingleHit(chart.getElementsAtEventForMode(evt, 'x', {intersect: true}, false), 0, 2);
+    expectSingleHit(chart.getElementsAtEventForMode(evt, 'x', {intersect: false}, false), 0, 2);
+    expectSingleHit(chart.getElementsAtEventForMode(evt, 'index', {intersect: false}, false), 0, 2);
+  });
+
   it('should preserve O(log N) binary search fast path when parsing: false AND normalized: true are both set', function() {
     const data = [];
     for (let i = 0; i < 200; ++i) {
