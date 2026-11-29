@@ -525,28 +525,34 @@ export default class DatasetController {
     const dataset = this.getDataset();
     const data = dataset.data || (dataset.data = []);
     const _data = this._data;
+    const isObj = isObject(data);
 
     // In order to correctly handle data addition/deletion animation (and thus simulate
     // real-time charts), we need to monitor these data modifications and synchronize
     // the internal metadata accordingly.
 
-    if (isObject(data)) {
+    if (!isObj && _data === data) {
+      return;
+    }
+    if (_data && (!isObj || this._objectData !== data)) {
+      // This case happens when the user replaced the data instance.
+      unlistenArrayEvents(_data, this);
+      // Discard old parsed data and stacks
       const meta = this._cachedMeta;
-      this._data = convertObjectDataToArray(data, meta);
-    } else if (_data !== data) {
-      if (_data) {
-        // This case happens when the user replaced the data array instance.
-        unlistenArrayEvents(_data, this);
-        // Discard old parsed data and stacks
-        const meta = this._cachedMeta;
-        clearStacks(meta);
-        meta._parsed = [];
-      }
-      if (data && Object.isExtensible(data)) {
+      clearStacks(meta);
+      meta._parsed = [];
+      this._syncList = [];
+    }
+    if (isObj) {
+      this._data = convertObjectDataToArray(data, this._cachedMeta);
+      this._objectData = /** @type {any} */ (data);
+    } else {
+      if (Object.isExtensible(data)) {
         listenArrayEvents(data, this);
       }
       this._syncList = [];
       this._data = data;
+      this._objectData = undefined;
     }
   }
 
