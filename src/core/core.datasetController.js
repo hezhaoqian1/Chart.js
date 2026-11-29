@@ -249,27 +249,6 @@ const isSimpleKey = (k) => typeof k === 'string' && (/^[^.]*[^.\\]$/).test(k);
 const isLinearParse = (s) => s.parse === _fn[2];
 const parseVal = (s, lin, v, i) => lin && Number.isFinite(v) ? v : s.parse(v, i);
 
-function resolveAnimOptions(controller, transition, needContext) {
-  const chart = controller.chart;
-  const cache = controller._cachedDataOpts;
-  const key = `animation-${transition}`;
-  const cached = cache[key];
-  if (cached || (!needContext && cached === false)) {
-    return cached;
-  }
-  if (chart.options.animation === false) {
-    return needContext ? (cache[key] = Object.freeze(new Animations(chart))) : true;
-  }
-  const config = chart.config;
-  const scopes = config.getOptionScopes(controller.getDataset(), config.datasetAnimationScopeKeys(controller._type, transition));
-  const options = config.createResolver(scopes);
-  if (cached === false || _animationsNeedContext(options)) {
-    cache[key] = false;
-    return needContext ? scopes : false;
-  }
-  return (cache[key] = Object.freeze(new Animations(chart, options.animations)));
-}
-
 function commitParsed(meta, parsed, start, count, replace, full) {
   const _parsed = meta._parsed;
   const iAxis = meta.iScale.axis;
@@ -971,7 +950,7 @@ export default class DatasetController {
     const cache = this._cachedDataOpts;
     const cacheKey = elementType + '-' + mode;
     const cached = cache[cacheKey];
-    const sharing = this.enableOptionSharing && defined(index) && (isDirectUpdateMode(mode) || resolveAnimOptions(this, mode) !== false);
+    const sharing = this.enableOptionSharing && defined(index) && !!this._resolveAnimations(false, isDirectUpdateMode(mode) ? 'default' : mode);
     if (cached) {
       return cloneIfNotShared(cached, sharing);
     }
@@ -1006,12 +985,25 @@ export default class DatasetController {
 	 * @private
 	 */
   _resolveAnimations(index, transition, active) {
-    const res = resolveAnimOptions(this, transition, true);
-    if (!isArray(res)) {
-      return res;
+    const chart = this.chart;
+    const cache = this._cachedDataOpts;
+    const cacheKey = `animation-${transition}`;
+    const cached = cache[cacheKey];
+    const check = index === false;
+    if (cached || (check && cached === false)) {
+      return cached;
     }
-    const options = this.chart.config.createResolver(res, this.getContext(index, active, transition));
-    return new Animations(this.chart, options.animations);
+    let options;
+    if (chart.options.animation !== false) {
+      const config = chart.config;
+      const scopes = config.getOptionScopes(this.getDataset(), config.datasetAnimationScopeKeys(this._type, transition));
+      options = config.createResolver(scopes);
+      if (cached === false || _animationsNeedContext(options)) {
+        cache[cacheKey] = false;
+        return check ? false : new Animations(chart, config.createResolver(scopes, this.getContext(index, active, transition)).animations);
+      }
+    }
+    return (cache[cacheKey] = Object.freeze(new Animations(chart, options && options.animations)));
   }
 
   /**

@@ -119,13 +119,13 @@ describe('Audit Finding 2 (P1): ScatterController & DatasetController context-de
       chart.update();
       expect(meta.controller._sharedOptions).toBeUndefined();
 
-      // Direct mode ('none') can safely share options and update all points
+      // Direct mode ('none') must keep option sharing disabled when default animations require context
       chart.update('none');
-      expect(meta.controller._sharedOptions).toBeDefined();
-      expect(meta.data[0].options).toBe(meta.data[1].options);
-      expect(meta.data[1].options).toBe(meta.data[2].options);
+      expect(meta.controller._sharedOptions).toBeUndefined();
+      expect(meta.data[0].options).not.toBe(meta.data[1].options);
+      expect(meta.data[1].options).not.toBe(meta.data[2].options);
 
-      // Subsequent animated update transitions cleanly back from shared -> per-element without throwing
+      // Subsequent animated update stays cleanly per-element without throwing
       chart.data.datasets[0].pointRadius = 7;
       expect(function() {
         chart.update();
