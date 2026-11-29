@@ -228,7 +228,7 @@ function solidSegments(points: PointElement[], start: number, max: number, loop:
   let end: number;
 
   for (end = start + 1; end <= max; ++end) {
-    const cur = points[end % count];
+    const cur = points[end < count ? end : end - count];
     if (cur.skip || cur.stop) {
       if (!prev.skip) {
         loop = false;

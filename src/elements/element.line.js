@@ -121,9 +121,9 @@ function fastPathSegment(ctx, line, segment, params) {
   const {move = true, reverse} = params || {};
   // The x/y accumulators are plain locals, not captured by closures: a double
   // in a closure's context is boxed, which would allocate on every point.
-  let avgX = 0;
-  let countX = 0;
-  let i, point, prevX, minY, maxY, lastY;
+  let i, point, avgX, countX, prevX, minY, maxY, lastY;
+  avgX = countX = minY = maxY = lastY = 0;
+  prevX = NaN;
 
   if (move) {
     point = points[(start + (reverse ? ilen : 0)) % count];

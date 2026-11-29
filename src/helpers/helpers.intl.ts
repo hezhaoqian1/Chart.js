@@ -2,11 +2,10 @@
 const intlCache = new Map<string, Intl.NumberFormat>();
 
 function getNumberFormat(locale: string, options?: Intl.NumberFormatOptions) {
-  options = options || {};
-  const cacheKey = locale + JSON.stringify(options);
+  const cacheKey = locale + (options ? JSON.stringify(options) : '');
   let formatter = intlCache.get(cacheKey);
   if (!formatter) {
-    formatter = new Intl.NumberFormat(locale, options);
+    formatter = new Intl.NumberFormat(locale, options || undefined);
     intlCache.set(cacheKey, formatter);
   }
   return formatter;

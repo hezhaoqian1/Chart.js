@@ -328,6 +328,11 @@ function getSortedBounds(meta, sorted, otherScale, otherMin, otherMax) {
   ];
 }
 
+function skipParsed(parsed, scaleAxis, otherAxis, otherMin, otherMax) {
+  const otherValue = parsed[otherAxis];
+  return !isFinite(parsed[scaleAxis]) || otherMin > otherValue || otherMax < otherValue;
+}
+
 function getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin, otherMax) {
   let min = Infinity;
   let max = -Infinity;
@@ -743,14 +748,9 @@ export default class DatasetController {
     const range = {min: Number.POSITIVE_INFINITY, max: Number.NEGATIVE_INFINITY};
     let i, parsed;
 
-    function _skip() {
-      parsed = _parsed[i];
-      const otherValue = parsed[otherAxis];
-      return !isFinite(parsed[scaleAxis]) || otherMin > otherValue || otherMax < otherValue;
-    }
-
     for (i = start; i < end; ++i) {
-      if (!_skip()) {
+      parsed = _parsed[i];
+      if (!skipParsed(parsed, scaleAxis, otherAxis, otherMin, otherMax)) {
         this.updateRangeFromParsed(range, scale, parsed, stack);
         if (sorted) {
           // if the data is sorted, we don't need to check further from this end of array
@@ -761,7 +761,8 @@ export default class DatasetController {
     if (sorted) {
       // in the sorted case, find first non-skipped value from other end of array
       for (i = _parsed.length - 1; i >= 0; --i) {
-        if (!_skip()) {
+        parsed = _parsed[i];
+        if (!skipParsed(parsed, scaleAxis, otherAxis, otherMin, otherMax)) {
           this.updateRangeFromParsed(range, scale, parsed, stack);
           break;
         }
@@ -1144,7 +1145,9 @@ export default class DatasetController {
       this._removeElements(numData, numMeta - numData);
     }
 
-    this._resetElements(newElements);
+    if (resetNewElements !== false) {
+      this._resetElements(newElements);
+    }
   }
 
   /**
@@ -1235,12 +1238,7 @@ export default class DatasetController {
 	 * @private
    */
   _sync(args) {
-    if (this._parsing) {
-      this._syncList.push(args);
-    } else {
-      const [method, arg1, arg2] = args;
-      this[method](arg1, arg2);
-    }
+    this._syncList.push(args);
     this.chart._dataChanges.push([this.index, ...args]);
   }
 
