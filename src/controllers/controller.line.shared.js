@@ -22,6 +22,13 @@ function skipRange(points, start, end) {
   }
 }
 
+function skipReset(points, start, count, mode, skip) {
+  if (mode === 'reset' && skip) {
+    skipRange(points, 0, start);
+    skipRange(points, start + count, points.length);
+  }
+}
+
 function setDirectXY(point, ix, iy) {
   const px = point.x;
   const py = point.y;
@@ -131,6 +138,7 @@ export function updateLineDataset(ctrl, mode, keepLine) {
     start = 0;
     count = points.length;
   }
+  skipReset(points, start, count, mode, keepLine || showLine);
   ctrl.updateElements(points, start, count, mode);
 }
 
@@ -146,7 +154,7 @@ export function updateLineElements(ctrl, points, start, count, mode, skipOut) {
   const e = _limitValue(start + count, s, pointsCount);
   // @ts-ignore
   const direct = ctrl.chart._animationsDisabled || mode === 'reset' || mode === 'none';
-  if (skipOut && direct) {
+  if (skipOut && direct && mode !== 'reset') {
     skipRange(points, 0, s);
     skipRange(points, e, pointsCount);
   }

@@ -132,11 +132,12 @@ function updateTopBottom(stack, metas) {
   stack._bottom = bottom;
 }
 
-function updateStacks(controller, parsed) {
+function updateStacks(controller, parsed, start = 0, count = parsed.length) {
   const {chart, _cachedMeta: meta} = controller;
   const stacks = chart._stacks || (chart._stacks = {}); // map structure is {stackKey: {datasetIndex: value}}
-  const ilen = parsed.length;
-  if (!ilen) {
+  const s = Math.max(0, start);
+  const end = Math.min(start + count, parsed.length);
+  if (s >= end) {
     return;
   }
 
@@ -147,7 +148,7 @@ function updateStacks(controller, parsed) {
   const subStack = stacks[key] || (stacks[key] = {});
   const metas = vScale.getMatchingVisibleMetas(meta.type);
 
-  for (let i = 0; i < ilen; ++i) {
+  for (let i = s; i < end; ++i) {
     const item = parsed[i];
     const {[iAxis]: index, [vAxis]: value} = item;
     const itemStacks = item._stacks || (item._stacks = {});
@@ -375,6 +376,25 @@ function getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin,
     }
   }
   return {min, max};
+}
+
+function hasZoomBounds(meta) {
+  const b = meta._scaleRanges && meta.iScale && getUserBounds(meta.iScale);
+  return !!(b && (b.min > -Infinity || b.max < Infinity));
+}
+
+function insertSynced(controller, start, count, reset) {
+  const iScale = !controller._parsing && reset && controller._cachedMeta.iScale;
+  const labels = iScale && iScale._labels;
+  const len = labels ? labels.length : -1;
+  controller._insertElements(start, count, reset);
+  if (iScale && iScale._labels) {
+    if (len < 0) {
+      iScale._labels = undefined;
+    } else {
+      labels.length = len;
+    }
+  }
 }
 
 export default class DatasetController {
@@ -618,10 +638,11 @@ export default class DatasetController {
       const replace = full && parsed.length === count && meta._parsed.length <= count && parsed !== data;
       meta._un = false;
       commitParsed(meta, parsed, start, count, replace, full);
+      start = 0;
     }
 
     if (_stacked) {
-      updateStacks(this, parsed);
+      updateStacks(this, parsed, start, count);
     }
   }
 
@@ -1142,14 +1163,12 @@ export default class DatasetController {
     }
 
     if (numData > numMeta) {
-      this._insertElements(numMeta, numData - numMeta, resetNewElements);
+      insertSynced(this, numMeta, numData - numMeta, resetNewElements !== false || hasZoomBounds(this._cachedMeta));
     } else if (numData < numMeta) {
       this._removeElements(numData, numMeta - numData);
     }
 
-    if (resetNewElements !== false) {
-      this._resetElements(newElements);
-    }
+    this._resetElements(newElements);
   }
 
   /**
@@ -1240,7 +1259,12 @@ export default class DatasetController {
 	 * @private
    */
   _sync(args) {
-    this._syncList.push(args);
+    if (this._parsing) {
+      this._syncList.push(args);
+    } else {
+      const [method, arg1, arg2] = args;
+      this[method](arg1, arg2);
+    }
     this.chart._dataChanges.push([this.index, ...args]);
   }
 

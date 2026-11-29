@@ -134,7 +134,7 @@ describe('Streaming Tier 1 guards', function() {
     return points;
   }
 
-  describe('Opt 1: unified _sync and guarded _resetElements', function() {
+  describe('Opt 1: synchronous parsing:false _sync and O(1) element reset', function() {
     function makeStreamingConfig(data, parsing, normalized) {
       return {
         type: 'line',
@@ -164,7 +164,7 @@ describe('Streaming Tier 1 guards', function() {
       };
     }
 
-    it('should stream 10 frames on parsing:false + animation:false with zero reset calls and exact pixels', function() {
+    it('should stream 10 frames on parsing:false + animation:false with O(1) synchronous per-push reset and exact pixels', function() {
       const initialCount = 20;
       const data = [];
       for (let i = 0; i < initialCount; ++i) {
@@ -180,19 +180,29 @@ describe('Streaming Tier 1 guards', function() {
       for (let frame = 0; frame < 10; ++frame) {
         const callsBefore = updateElementsSpy.mock.calls.length;
         data.push({x: initialCount + frame, y: waveY(initialCount + frame)});
+        // Synchronous _sync on parsing:false immediately inserts & resets only the 1 pushed point without skipping existing points
+        expect(meta.data.length).toBe(initialCount + 1);
+        expect(meta.data[0].skip).toBe(false);
+        expect(Number.isFinite(meta.data[initialCount].x)).toBe(true);
+        expect(Number.isFinite(meta.data[initialCount].y)).toBe(true);
+        expect(meta.data[initialCount].options).toBeDefined();
+
         data.shift();
-        // Unified _sync must not eagerly invoke updateElements (especially with 'reset') during push/shift
-        expect(updateElementsSpy.mock.calls.length).toBe(callsBefore);
+        expect(meta.data.length).toBe(initialCount);
+        expect(updateElementsSpy.mock.calls.length).toBe(callsBefore + 1);
+        expect(updateElementsSpy.mock.calls[callsBefore].slice(1)).toEqual([initialCount, 1, 'reset']);
 
         chart.update('none');
         expect(meta.data.length).toBe(initialCount);
         expect(meta._parsed.length).toBe(initialCount);
       }
 
-      expect(updateElementsSpy.mock.calls.length).toBe(10);
+      expect(updateElementsSpy.mock.calls.length).toBe(20);
       const resetCalls = updateElementsSpy.mock.calls.filter(call => call[3] === 'reset');
-      expect(resetCalls.length).toBe(0);
-      expect(updateElementsSpy.mock.calls.every(call => call[3] === 'none')).toBe(true);
+      const noneCalls = updateElementsSpy.mock.calls.filter(call => call[3] === 'none');
+      expect(resetCalls.length).toBe(10);
+      expect(resetCalls.every(call => call[1] === initialCount && call[2] === 1)).toBe(true);
+      expect(noneCalls.length).toBe(10);
 
       assertPointMatchesData(chart, meta, data);
 
@@ -217,7 +227,7 @@ describe('Streaming Tier 1 guards', function() {
       expect(countDiffBytes(streamedImg.data, refImg.data)).toBe(0);
     });
 
-    it('should reset push + unshift points at final indices on parsing:false + animation duration:20 without NaN coords', async function() {
+    it('should reset push + unshift points synchronously at insertion indices on parsing:false + animation duration:20 without NaN coords', async function() {
       const data = [
         {x: 1, y: 20},
         {x: 2, y: 50},
@@ -271,7 +281,9 @@ describe('Streaming Tier 1 guards', function() {
 
         expect(function() {
           data.push({x: 4, y: 80});
+          expect(meta.data.length).toBe(4);
           data.unshift({x: 0, y: 50});
+          expect(meta.data.length).toBe(5);
           chart.update();
         }).not.toThrow();
 
@@ -284,16 +296,18 @@ describe('Streaming Tier 1 guards', function() {
         const resetRanges = updateElementsSpy.mock.calls
           .filter(call => call[3] === 'reset')
           .map(call => [call[1], call[2]]);
-        expect(resetRanges).toEqual([[0, 1], [4, 1]]);
+        expect(resetRanges).toEqual([[3, 1], [0, 1]]);
 
         const unshiftedPt = meta.data[0];
         const pushedPt = meta.data[4];
         expect(unshiftedPt.$animations.y._from).toBeCloseTo(basePixel, 6);
         expect(unshiftedPt.$animations.y._to).toBeCloseTo(chart.scales.y.getPixelForValue(50), 6);
+        expect(unshiftedPt.$animations.x._from).toBeCloseTo(chart.scales.x.getPixelForValue(0), 6);
         expect(unshiftedPt.$animations.x._to).toBeCloseTo(chart.scales.x.getPixelForValue(0), 6);
 
         expect(pushedPt.$animations.y._from).toBeCloseTo(basePixel, 6);
         expect(pushedPt.$animations.y._to).toBeCloseTo(chart.scales.y.getPixelForValue(80), 6);
+        expect(pushedPt.$animations.x._from).toBeCloseTo(chart.scales.x.getPixelForValue(4), 6);
         expect(pushedPt.$animations.x._to).toBeCloseTo(chart.scales.x.getPixelForValue(4), 6);
 
         expect(meta.data[1]).toBe(existingElements[0]);
@@ -459,7 +473,7 @@ describe('Streaming Tier 1 guards', function() {
       expect(fastMeta._parsed.length).toBe(0);
     });
 
-    it('should trigger zero reset calls on updateElements for parsing:true + animation:false during push + shift + update(none)', function() {
+    it('should trigger only O(1) single-point reset calls on updateElements for parsing:true + animation:false during push + shift + update(none)', function() {
       const initialCount = 20;
       const data = [];
       for (let i = 0; i < initialCount; ++i) {
@@ -473,15 +487,20 @@ describe('Streaming Tier 1 guards', function() {
       const updateElementsSpy = vi.spyOn(meta.controller, 'updateElements');
 
       for (let frame = 0; frame < 10; ++frame) {
+        const callsBefore = updateElementsSpy.mock.calls.length;
         data.push({x: initialCount + frame, y: waveY(initialCount + frame)});
         data.shift();
+        // Deferred _syncList on parsing:true must not invoke updateElements before chart.update()
+        expect(updateElementsSpy.mock.calls.length).toBe(callsBefore);
         chart.update('none');
       }
 
-      expect(updateElementsSpy.mock.calls.length).toBe(10);
+      expect(updateElementsSpy.mock.calls.length).toBe(20);
       const resetCalls = updateElementsSpy.mock.calls.filter(call => call[3] === 'reset');
-      expect(resetCalls.length).toBe(0);
-      expect(updateElementsSpy.mock.calls.every(call => call[3] === 'none')).toBe(true);
+      const noneCalls = updateElementsSpy.mock.calls.filter(call => call[3] === 'none');
+      expect(resetCalls.length).toBe(10);
+      expect(resetCalls.every(call => call[1] === initialCount - 1 && call[2] === 1)).toBe(true);
+      expect(noneCalls.length).toBe(10);
       assertPointMatchesData(chart, meta, data);
     });
 
@@ -513,7 +532,7 @@ describe('Streaming Tier 1 guards', function() {
       }
     });
 
-    it('should maintain exact parity and zero reset calls across unshift+shift and push+unshift on parsing:false + animation:false', function() {
+    it('should maintain exact parity and O(newCount) synchronous resets across unshift+shift and push+unshift on parsing:false + animation:false', function() {
       const makeInitial = () => [
         {x: 1, y: 20},
         {x: 2, y: 40},
@@ -586,9 +605,13 @@ describe('Streaming Tier 1 guards', function() {
       expect(fastMeta.data[3]).toBe(beforePushUnshift[2]);
       expect(fastMeta.data[4]).toBe(beforePushUnshift[3]);
 
-      const resetCalls = updateElementsSpy.mock.calls.filter(call => call[3] === 'reset');
-      expect(resetCalls.length).toBe(0);
-      expect(updateElementsSpy.mock.calls.every(call => call[3] === 'none')).toBe(true);
+      const resetRanges = updateElementsSpy.mock.calls
+        .filter(call => call[3] === 'reset')
+        .map(call => [call[1], call[2]]);
+      const noneCalls = updateElementsSpy.mock.calls.filter(call => call[3] === 'none');
+      expect(resetRanges).toEqual([[0, 1], [0, 2], [4, 1], [0, 1]]);
+      expect(noneCalls.length).toBe(3);
+      expect(updateElementsSpy.mock.calls.length).toBe(7);
     });
 
     it('should handle chart.update(reset) after push + shift on parsing:false + animation:false', function() {
@@ -608,7 +631,14 @@ describe('Streaming Tier 1 guards', function() {
 
       data.push({x: 4, y: 65});
       data.shift();
-      expect(updateElementsSpy.mock.calls.length).toBe(0);
+      expect(meta.data.length).toBe(4);
+      expect(meta.data[0]).toBe(prev1);
+      expect(meta.data[2]).toBe(prevLast);
+      expect(meta.data[0].skip).toBe(false);
+      expect(Number.isFinite(meta.data[3].x)).toBe(true);
+      expect(Number.isFinite(meta.data[3].y)).toBe(true);
+      expect(updateElementsSpy.mock.calls.length).toBe(1);
+      expect(updateElementsSpy.mock.calls[0].slice(1)).toEqual([4, 1, 'reset']);
 
       chart.update('reset');
 
@@ -617,8 +647,10 @@ describe('Streaming Tier 1 guards', function() {
       expect(meta.data[0]).toBe(prev1);
       expect(meta.data[2]).toBe(prevLast);
 
-      const resetCalls = updateElementsSpy.mock.calls.filter(call => call[3] === 'reset');
-      expect(resetCalls.length).toBe(1);
+      const resetRanges = updateElementsSpy.mock.calls
+        .filter(call => call[3] === 'reset')
+        .map(call => [call[1], call[2]]);
+      expect(resetRanges).toEqual([[4, 1], [0, 4]]);
 
       const basePixel = chart.scales.y.getBasePixel();
       for (let i = 0; i < data.length; ++i) {
@@ -693,8 +725,12 @@ describe('Streaming Tier 1 guards', function() {
         }
       }
 
-      expect(spy0.mock.calls.filter(call => call[3] === 'reset').length).toBe(0);
-      expect(spy1.mock.calls.filter(call => call[3] === 'reset').length).toBe(0);
+      const resets0 = spy0.mock.calls.filter(call => call[3] === 'reset');
+      const resets1 = spy1.mock.calls.filter(call => call[3] === 'reset');
+      expect(resets0.map(call => [call[1], call[2]])).toEqual([[4, 1], [4, 1], [4, 1], [4, 1]]);
+      expect(resets1.map(call => [call[1], call[2]])).toEqual([[4, 1], [4, 1], [4, 1], [4, 1]]);
+      expect(spy0.mock.calls.filter(call => call[3] === 'none').length).toBe(nextY0.length);
+      expect(spy1.mock.calls.filter(call => call[3] === 'none').length).toBe(nextY1.length);
 
       const xScale = chart.scales.x;
       const yScale = chart.scales.y;
@@ -726,6 +762,40 @@ describe('Streaming Tier 1 guards', function() {
           expect(fastM.data[i].skip).toBe(refM.data[i].skip);
         }
       }
+    });
+
+    it('should update only the pushed item stack bucket in O(1) on stacked parsing:false push()', function() {
+      const count = 200;
+      const data = [];
+      for (let i = 0; i < count; ++i) {
+        data.push({x: i, y: 10 + (i % 5)});
+      }
+      const chart = window.acquireChart({
+        type: 'line',
+        data: {datasets: [{label: 'S0', data}]},
+        options: {
+          animation: false,
+          parsing: false,
+          normalized: true,
+          responsive: false,
+          scales: {
+            x: {type: 'linear'},
+            y: {type: 'linear', stacked: true}
+          }
+        }
+      }, {canvas: {width: 300, height: 200}});
+
+      delete data[0]._stacks;
+      data.push({x: count, y: 42});
+
+      // Sliced updateStacks(this, parsed, start, count) must touch only index `count`, not index 0
+      expect(data[0]._stacks).toBeUndefined();
+      expect(data[count]._stacks).toBeDefined();
+      expect(chart._stacks['x.y.line'][count][0]).toBe(42);
+
+      chart.update('none');
+      expect(data[0]._stacks).toBeDefined();
+      expect(chart.getDatasetMeta(0).data[count].y).toBeCloseTo(chart.scales.y.getPixelForValue(42), 6);
     });
   });
 
