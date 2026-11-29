@@ -153,7 +153,8 @@ export class Animator {
 	 * @param {Chart} chart
 	 */
   has(chart) {
-    return this._getAnims(chart).items.length > 0;
+    const anims = this._charts.get(chart);
+    return !!(anims && anims.items.length);
   }
 
   /**
@@ -198,6 +199,11 @@ export class Animator {
       items[i].cancel();
     }
     anims.items = [];
+    for (const m of chart._metasets || []) {
+      if (m && m._ax) {
+        m._ax = 2;
+      }
+    }
     this._notify(chart, anims, Date.now(), 'complete');
   }
 

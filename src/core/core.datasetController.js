@@ -811,6 +811,9 @@ export default class DatasetController {
 	 */
   _update(mode) {
     const meta = this._cachedMeta;
+    if (meta._ax > 1 && (isDirectUpdateMode(mode) || this.chart._animationsDisabled)) {
+      meta._ax = 0;
+    }
     this.update(mode || 'default');
     meta._clip = toClip(valueOrDefault(this.options.clip, defaultClip(meta.xScale, meta.yScale, this.getMaxOverflow())));
   }
@@ -1035,8 +1038,12 @@ export default class DatasetController {
   updateElement(element, index, properties, mode) {
     if (isDirectUpdateMode(mode)) {
       Object.assign(element, properties);
-    } else {
-      this._resolveAnimations(index, mode).update(element, properties);
+    } else if (this._resolveAnimations(index, mode).update(element, properties)) {
+      const meta = this._cachedMeta;
+      const iScale = meta.iScale;
+      if (iScale && iScale.axis in properties) {
+        meta._ax = 1;
+      }
     }
   }
 

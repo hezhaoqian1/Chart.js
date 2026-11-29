@@ -4,6 +4,7 @@ import {_angleBetween, getAngleFromPoint} from '../helpers/helpers.math.js';
 import {_isPointInArea, isFinite, isFunction} from '../helpers/index.js';
 import {_expand, _findDefined, _lookupAxis} from '../helpers/helpers.lookup.js';
 import type {LookupTable} from '../helpers/helpers.lookup.js';
+import animator from './core.animator.js';
 import {_fn} from './core.fast.js';
 import type PrivateChart from './core.controller.js';
 import type Element from './core.element.js';
@@ -32,12 +33,17 @@ type InteractionController = ChartMeta['controller'] & {
 
 const abs = Math.abs;
 
-function getSortedScale(metaset: ChartMeta & {_hu?: boolean}, position: Point): AxisScale | null {
+type SortedMeta = ChartMeta & {_hu?: boolean, _pr?: boolean, _ax?: number};
+
+const isSortedReady = (m: SortedMeta) =>
+  m._sorted && !m._hu && !m._pr && (!m._ax || (m._ax < 2 && !animator.has(m.controller.chart as unknown as Chart) && !(m._ax = 0)));
+
+function getSortedScale(metaset: SortedMeta, position: Point): AxisScale | null {
   const data = metaset.data as unknown as LookupTable;
   const len = data.length;
   const iScale = metaset.iScale as AxisScale;
   const axis = iScale && iScale.axis;
-  return metaset._sorted && !metaset._hu && len && axis !== 'r'
+  return isSortedReady(metaset) && len && axis !== 'r'
     && isFinite(position[axis]) && isFinite(data[0][axis]) && isFinite(data[len - 1][axis])
     ? iScale : null;
 }

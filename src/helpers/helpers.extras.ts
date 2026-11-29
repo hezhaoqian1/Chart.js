@@ -119,6 +119,7 @@ export function _getStartAndCountOfVisiblePoints(meta: ChartMeta<'line' | 'scatt
     }
   }
 
+  (meta as {_pr?: boolean})._pr = start > 0 || count < pointCount;
   return {start, count};
 }
 
@@ -138,6 +139,7 @@ export function _scaleRangesChanged(meta) {
   };
   if (!_scaleRanges) {
     meta._scaleRanges = newRanges;
+    meta._pr = false;
     return true;
   }
   const changed = _scaleRanges.xmin !== xScale.min
@@ -146,5 +148,8 @@ export function _scaleRangesChanged(meta) {
 		|| _scaleRanges.ymax !== yScale.max;
 
   Object.assign(_scaleRanges, newRanges);
+  if (changed) {
+    meta._pr = false;
+  }
   return changed;
 }
