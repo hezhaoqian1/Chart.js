@@ -318,7 +318,7 @@ function getSortedBounds(meta, sorted, otherScale, otherMin, otherMax) {
   const _parsed = meta._parsed;
   const ilen = _parsed.length;
   const axis = otherScale.axis;
-  if (sorted || !ilen || !meta._sorted || meta._hu || otherScale !== meta.iScale
+  if (sorted || !ilen || !meta._sorted || (meta._hu | meta._un) || otherScale !== meta.iScale
     || !isFinite(_parsed[0][axis]) || !isFinite(_parsed[ilen - 1][axis])) {
     return [0, ilen];
   }
@@ -584,6 +584,7 @@ export default class DatasetController {
       meta._parsed = data;
       meta._sorted = true;
       meta._hu = false;
+      meta._un = !(this.chart.options && this.chart.options.normalized);
       parsed = data;
     } else {
       if (isArray(data[start])) {
@@ -594,6 +595,7 @@ export default class DatasetController {
         parsed = this.parsePrimitiveData(meta, data, start, count);
       }
       const replace = full && parsed.length === count && meta._parsed.length <= count && parsed !== data;
+      meta._un = false;
       commitParsed(meta, parsed, start, count, replace, full);
     }
 
