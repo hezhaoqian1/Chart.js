@@ -1,7 +1,6 @@
 import DatasetController from '../core/core.datasetController.js';
-import {isFinite, isNullOrUndef} from '../helpers/index.js';
-import {isNumber} from '../helpers/helpers.math.js';
-import {_getStartAndCountOfVisiblePoints, _scaleRangesChanged} from '../helpers/helpers.extras.js';
+import {isFinite} from '../helpers/index.js';
+import {getLineMaxOverflow, updateLineDataset, updateLineElements} from './controller.line.shared.js';
 
 /**
  * The label of the point's own category: from the index axis when it is a category axis,
@@ -52,8 +51,8 @@ export default class ScatterController extends DatasetController {
   }
 
   /**
-	 * @protected
-	 */
+   * @protected
+   */
   getLabelAndValue(index) {
     const meta = this._cachedMeta;
     const labels = this.chart.data.labels || [];
@@ -69,49 +68,7 @@ export default class ScatterController extends DatasetController {
   }
 
   update(mode) {
-    const meta = this._cachedMeta;
-    const {data: points = []} = meta;
-    // @ts-ignore
-    const animationsDisabled = this.chart._animationsDisabled;
-
-    if (this.options.showLine) {
-
-      // https://github.com/chartjs/Chart.js/issues/11333
-      if (!this.datasetElementType) {
-        this.addElements();
-      }
-      const {dataset: line, _dataset} = meta;
-
-      // Update Line
-      line._chart = this.chart;
-      line._datasetIndex = this.index;
-      line._decimated = !!_dataset._decimated;
-      line.points = points;
-
-      const options = this.resolveDatasetElementOptions(mode);
-      options.segment = this.options.segment;
-      this.updateElement(line, undefined, {
-        animated: !animationsDisabled,
-        options
-      }, mode);
-    } else if (this.datasetElementType) {
-      // https://github.com/chartjs/Chart.js/issues/11333
-      delete meta.dataset;
-      this.datasetElementType = false;
-    }
-
-    let {start, count} = _getStartAndCountOfVisiblePoints(meta, points, animationsDisabled);
-
-    this._drawStart = start;
-    this._drawCount = count;
-
-    if (_scaleRangesChanged(meta)) {
-      start = 0;
-      count = points.length;
-    }
-
-    // Update Points
-    this.updateElements(points, start, count, mode);
+    updateLineDataset(this, mode, false);
   }
 
   addElements() {
@@ -125,76 +82,25 @@ export default class ScatterController extends DatasetController {
   }
 
   updateElements(points, start, count, mode) {
-    const reset = mode === 'reset';
-    const meta = this._cachedMeta;
-    const {iScale, vScale, _stacked, _dataset} = meta;
-    const {sharedOptions, includeOptions} = this._getSharedOptions(start, mode);
-    if (meta._fs) {
-      start = 0;
-      count = points.length;
-    }
-    const iAxis = iScale.axis;
-    const vAxis = vScale.axis;
-    const {spanGaps, segment} = this.options;
-    const maxGapLength = isNumber(spanGaps) ? spanGaps : Number.POSITIVE_INFINITY;
-    const directUpdate = this.chart._animationsDisabled || reset || mode === 'none';
-    let prevParsed = start > 0 && this.getParsed(start - 1);
-
-    for (let i = start; i < start + count; ++i) {
-      const point = points[i];
-      const parsed = this.getParsed(i);
-      const properties = directUpdate ? point : {};
-      const nullData = isNullOrUndef(parsed[vAxis]);
-      const iPixel = properties[iAxis] = iScale.getPixelForValue(parsed[iAxis], i);
-      const vPixel = properties[vAxis] = reset || nullData ? vScale.getBasePixel() : vScale.getPixelForValue(_stacked ? this.applyStack(vScale, parsed, _stacked) : parsed[vAxis], i);
-
-      properties.skip = isNaN(iPixel) || isNaN(vPixel) || nullData;
-      properties.stop = i > 0 && (Math.abs(parsed[iAxis] - prevParsed[iAxis])) > maxGapLength;
-      if (segment) {
-        properties.parsed = parsed;
-        properties.raw = _dataset.data[i];
-      }
-
-      if (includeOptions) {
-        properties.options = sharedOptions || this.resolveDataElementOptions(i, point.active ? 'active' : mode);
-      }
-
-      if (!directUpdate) {
-        this.updateElement(point, i, properties, mode);
-      }
-
-      prevParsed = parsed;
-    }
+    updateLineElements(this, points, start, count, mode, this.options.showLine);
   }
 
   /**
-	 * @protected
-	 */
+   * @protected
+   */
   getMaxOverflow() {
-    const meta = this._cachedMeta;
-    const data = meta.data || [];
-
-    if (!this.options.showLine) {
-      let max = 0;
-      for (let i = 0; i < data.length; ++i) {
-        const opts = this.resolveDataElementOptions(i);
-        max = Math.max(max, data[i].size(opts));
-        if (opts.$shared) {
-          break;
-        }
+    if (this.options.showLine) {
+      return getLineMaxOverflow(this);
+    }
+    const data = this._cachedMeta.data || [];
+    let max = 0;
+    for (let i = 0; i < data.length; ++i) {
+      const opts = this.resolveDataElementOptions(i);
+      max = Math.max(max, data[i].size(opts));
+      if (opts.$shared) {
+        break;
       }
-      return max > 0 && max / 2;
     }
-
-    const dataset = meta.dataset;
-    const border = dataset.options && dataset.options.borderWidth || 0;
-
-    if (!data.length) {
-      return border;
-    }
-
-    const firstPoint = data[0].size(this.resolveDataElementOptions(0));
-    const lastPoint = data[data.length - 1].size(this.resolveDataElementOptions(data.length - 1));
-    return Math.max(border, firstPoint, lastPoint) / 2;
+    return max > 0 && max / 2;
   }
 }
