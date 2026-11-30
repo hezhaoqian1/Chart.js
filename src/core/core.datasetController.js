@@ -312,27 +312,29 @@ function trackStyled(controller, element, index, active) {
   }
 }
 
-function getFastPoints(controller, styled, elements, start, end) {
+function getFastPoints(controller, styled, elements, start, end, ctx, area, active, onTop) {
   const opts = controller._sharedOptions;
   const type = controller.dataElementType;
-  const indices = opts && styled !== false && opts.radius < 0.1 && type && type.prototype.draw === _fn[3] ? [] : null;
-  if (!styled || !styled.size) {
-    return indices;
+  const fast = opts && type && type.prototype.draw === _fn[3];
+  const indices = fast && styled !== false && opts.radius < 0.1 && [];
+  if (styled && styled.size) {
+    styled.forEach((idx, el) => {
+      const i = !el.active && el.options === opts ? -1 : (elements[idx] === el ? idx : elements.indexOf(el));
+      if (i < 0) {
+        styled.delete(el);
+        return;
+      }
+      if (i !== idx) {
+        styled.set(el, i);
+      }
+      if (indices && i >= start && i < end) {
+        indices.push(i);
+      }
+    });
   }
-  styled.forEach((idx, el) => {
-    const i = !el.active && el.options === opts ? -1 : (elements[idx] === el ? idx : elements.indexOf(el));
-    if (i < 0) {
-      styled.delete(el);
-      return;
-    }
-    if (i !== idx) {
-      styled.set(el, i);
-    }
-    if (indices && i >= start && i < end) {
-      indices.push(i);
-    }
-  });
-  return indices && indices.sort((a, b) => a - b).map(i => elements[i]);
+  return indices
+    ? indices.sort((a, b) => a - b).map(i => elements[i])
+    : fast && /** @type {any} */ (_fn[10])(ctx, area, elements, start, end, opts, active, onTop);
 }
 
 function getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin, otherMax) {
@@ -894,7 +896,7 @@ export default class DatasetController {
       meta.dataset.draw(ctx, area, start, count);
     }
 
-    const fast = getFastPoints(this, meta._st, elements, start, start + count);
+    const fast = getFastPoints(this, meta._st, elements, start, start + count, ctx, area, active, drawActiveElementsOnTop);
     if (fast) {
       elements = fast;
       start = 0;
