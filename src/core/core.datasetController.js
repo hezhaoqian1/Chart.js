@@ -194,6 +194,20 @@ function createDataContext(parent, index, element) {
   });
 }
 
+function clearItemStack(stack, datasetIndex, subStack, index) {
+  if (!stack || !(datasetIndex in stack)) {
+    return;
+  }
+  delete stack[datasetIndex];
+  const visualValues = stack._visualValues;
+  if (visualValues) {
+    delete visualValues[datasetIndex];
+  }
+  if (subStack && Object.keys(stack).every(k => k[0] === '_') && subStack[index] === stack) {
+    delete subStack[index];
+  }
+}
+
 function clearStacks(meta, items) {
   // Not using meta.index here, because it might be already updated if the dataset changed location
   const {controller, iScale, vScale} = meta;
@@ -206,32 +220,14 @@ function clearStacks(meta, items) {
   const chart = controller.chart;
   const stacks = chart && chart._stacks;
   const subStack = stacks && iScale && stacks[getStackKey(iScale, vScale, meta)];
-  const iAxis = subStack && iScale.axis;
-  items = items || meta._parsed;
-  // Indexed loop: `for...of` allocates an iterator result per item until optimized
-  for (let i = 0, ilen = items.length; i < ilen; ++i) {
-    // An element inserted but not yet parsed has no entry and nothing to clear
-    clearItemStack(items[i], axis, datasetIndex, subStack, iAxis);
-  }
-}
-
-function clearItemStack(parsed, axis, datasetIndex, subStack, iAxis) {
-  const stacks = parsed && parsed._stacks;
-  const stack = stacks && stacks[axis];
-  if (!stack || !(datasetIndex in stack)) {
+  if (subStack && !items && !controller._parsing) {
+    Object.keys(subStack).forEach(k => clearItemStack(subStack[k], datasetIndex, subStack, k));
     return;
   }
-  delete stack[datasetIndex];
-  const visualValues = stack._visualValues;
-  if (visualValues) {
-    delete visualValues[datasetIndex];
-  }
-  if (subStack && Object.keys(stack).every(k => k[0] === '_')) {
-    const index = parsed[iAxis];
-    if (subStack[index] === stack) {
-      delete subStack[index];
-    }
-  }
+  (items || meta._parsed).forEach(p => {
+    const s = p && p._stacks;
+    clearItemStack(s && s[axis], datasetIndex, subStack, s && subStack && p[iScale.axis]);
+  });
 }
 
 function isSortedItem(meta, cur, prev, iAxis) {
@@ -560,9 +556,10 @@ export default class DatasetController {
   }
 
   /**
+	 * @param {boolean} [reset]
 	 * @private
 	 */
-  _dataCheck() {
+  _dataCheck(reset) {
     const dataset = this.getDataset();
     const data = dataset.data || (dataset.data = []);
     const _data = this._data;
@@ -572,10 +569,10 @@ export default class DatasetController {
     // real-time charts), we need to monitor these data modifications and synchronize
     // the internal metadata accordingly.
 
-    if (!isObj && _data === data) {
+    if (_data === data || (isObj && !reset && this._objectData === data)) {
       return;
     }
-    if (_data && (!isObj || this._objectData !== data)) {
+    if (_data) {
       // This case happens when the user replaced the data instance.
       unlistenArrayEvents(_data, this);
       // Discard old parsed data and stacks
@@ -611,7 +608,7 @@ export default class DatasetController {
     const dataset = this.getDataset();
     let stackChanged = false;
 
-    this._dataCheck();
+    this._dataCheck(true);
 
     // make sure cached _stacked status is current
     const oldStacked = meta._stacked;
@@ -1276,10 +1273,17 @@ export default class DatasetController {
 	 */
   _removeElements(start, count) {
     const meta = this._cachedMeta;
+    const data = this._data;
     if (this._parsing) {
       const removed = meta._parsed.splice(start, count);
       if (meta._stacked) {
         clearStacks(meta, removed);
+      }
+    } else if (meta._stacked) {
+      const removed = data && data._chartjs && data._chartjs._r;
+      clearStacks(meta, removed);
+      if (!removed) {
+        updateStacks(this, data);
       }
     }
     const removed = meta.data.splice(start, count);

@@ -98,6 +98,7 @@ export default class LogarithmicScale extends Scale {
     /** @type {number} */
     this._startValue = undefined;
     this._valueRange = 0;
+    /** @type {any} */ (this)._log = true;
   }
 
   parse(raw, index) {

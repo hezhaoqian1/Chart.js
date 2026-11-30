@@ -108,4 +108,66 @@ describe('Audit NB2 (P0/P1): LogarithmicScale non-monotonic pixels with parsing:
     expect(pointHits.some(item => item.index === 0)).toBe(true);
     expect(nearestHits.some(item => item.index === 0)).toBe(true);
   });
+
+  it('NB2-5: should hit mid-array x=0 on LogarithmicScale when leading x is positive', function() {
+    const data = [
+      {x: 0.0001, y: 50},
+      {x: 0, y: 50},
+      {x: 0.001, y: 50},
+      {x: 0.01, y: 50},
+      {x: 0.1, y: 50},
+      {x: 1, y: 50},
+      {x: 10, y: 50},
+      {x: 100, y: 50}
+    ];
+    const chart = acquireLogChart(data, {});
+    const pts = chart.getDatasetMeta(0).data;
+
+    // Leading x=0.0001 > 0 previously bypassed isMonotonic even though mid-array x=0 jumps to scale.min.
+    expect(pts[1].x).toBeCloseTo(pts[5].x, 4);
+    expect(pts[2].x).toBeLessThan(pts[1].x);
+
+    const evt = {x: pts[1].x, y: pts[1].y, native: null};
+    const pointHits = chart.getElementsAtEventForMode(evt, 'point', {intersect: true}, false);
+    const xHits = chart.getElementsAtEventForMode(evt, 'x', {intersect: true}, false);
+    const nearestHits = chart.getElementsAtEventForMode(evt, 'nearest', {axis: 'xy', intersect: false}, false);
+
+    expect(pointHits.some(item => item.index === 1)).toBe(true);
+    expect(pointHits.some(item => item.index === 5)).toBe(true);
+    expect(xHits.some(item => item.index === 1)).toBe(true);
+    expect(nearestHits.some(item => item.index === 1)).toBe(true);
+  });
+
+  it('NB2-6: should handle LogarithmicScale subclasses with custom id when x includes 0', function() {
+    class CustomLogScale extends Chart.LogarithmicScale {}
+    CustomLogScale.id = 'auditCustomLog';
+    CustomLogScale.defaults = Chart.LogarithmicScale.defaults;
+    Chart.register(CustomLogScale);
+
+    try {
+      const data = [
+        {x: 0, y: 50},
+        {x: 0.01, y: 50},
+        {x: 0.1, y: 50},
+        {x: 1, y: 50},
+        {x: 10, y: 50},
+        {x: 100, y: 50}
+      ];
+      const chart = acquireLogChart(data, {type: 'auditCustomLog'});
+      const pts = chart.getDatasetMeta(0).data;
+
+      expect(pts[0].x).toBeCloseTo(pts[3].x, 4);
+      expect(pts[1].x).toBeLessThan(pts[0].x);
+
+      const evt = {x: pts[0].x, y: pts[0].y, native: null};
+      const pointHits = chart.getElementsAtEventForMode(evt, 'point', {intersect: true}, false);
+      const nearestHits = chart.getElementsAtEventForMode(evt, 'nearest', {axis: 'xy', intersect: false}, false);
+
+      expect(pointHits.some(item => item.index === 0)).toBe(true);
+      expect(pointHits.some(item => item.index === 3)).toBe(true);
+      expect(nearestHits.some(item => item.index === 0)).toBe(true);
+    } finally {
+      Chart.unregister(CustomLogScale);
+    }
+  });
 });

@@ -118,7 +118,7 @@ export function _filterBetween(values: number[], min: number, max: number) {
     : values;
 }
 
-const arrayEvents = ['push', 'pop', 'shift', 'splice', 'unshift'] as const;
+const arrayEvents = ['push', 'unshift', 'pop', 'shift', 'splice'] as const;
 
 export interface ArrayListener<T> {
   _onDataPush?(...item: T[]): void;
@@ -148,7 +148,7 @@ export function listenArrayEvents(array, listener) {
     }
   });
 
-  arrayEvents.forEach((key) => {
+  arrayEvents.forEach((key, idx) => {
     const method = '_onData' + _capitalize(key);
     const base = array[key];
 
@@ -157,12 +157,20 @@ export function listenArrayEvents(array, listener) {
       enumerable: false,
       value(...args) {
         const res = base.apply(this, args);
-
-        array._chartjs.listeners.forEach((object) => {
-          if (typeof object[method] === 'function') {
-            object[method](...args);
-          }
-        });
+        const stub = array._chartjs;
+        const prev = stub._r;
+        if (idx > 1) {
+          stub._r = idx === 4 ? res : [res];
+        }
+        try {
+          stub.listeners.forEach((object) => {
+            if (typeof object[method] === 'function') {
+              object[method](...args);
+            }
+          });
+        } finally {
+          stub._r = prev;
+        }
 
         return res;
       }
