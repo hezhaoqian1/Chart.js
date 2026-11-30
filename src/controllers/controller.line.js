@@ -41,7 +41,7 @@ export default class LineController extends DatasetController {
   }
 
   updateElements(points, start, count, mode) {
-    updateLineElements(this, points, start, count, mode);
+    updateLineElements(this, points, start, count, mode, true);
   }
 
   /**

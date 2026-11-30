@@ -473,7 +473,7 @@ describe('Streaming Tier 1 guards', function() {
       expect(fastMeta._parsed.length).toBe(0);
     });
 
-    it('should trigger only O(1) single-point reset calls on updateElements for parsing:true + animation:false during push + shift + update(none)', function() {
+    it('should skip redundant pre-layout reset calls on updateElements for unzoomed parsing:true + animation:false during push + shift + update(none)', function() {
       const initialCount = 20;
       const data = [];
       for (let i = 0; i < initialCount; ++i) {
@@ -495,11 +495,10 @@ describe('Streaming Tier 1 guards', function() {
         chart.update('none');
       }
 
-      expect(updateElementsSpy.mock.calls.length).toBe(20);
+      expect(updateElementsSpy.mock.calls.length).toBe(10);
       const resetCalls = updateElementsSpy.mock.calls.filter(call => call[3] === 'reset');
       const noneCalls = updateElementsSpy.mock.calls.filter(call => call[3] === 'none');
-      expect(resetCalls.length).toBe(10);
-      expect(resetCalls.every(call => call[1] === initialCount - 1 && call[2] === 1)).toBe(true);
+      expect(resetCalls.length).toBe(0);
       expect(noneCalls.length).toBe(10);
       assertPointMatchesData(chart, meta, data);
     });

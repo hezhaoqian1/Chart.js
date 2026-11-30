@@ -244,6 +244,8 @@ function isSortedItem(meta, cur, prev, iAxis) {
 }
 
 const isDirectUpdateMode = (mode) => mode === 'reset' || mode === 'none';
+/** @return {boolean} */
+export const _isDirect = (controller, mode) => isDirectUpdateMode(mode) || controller.chart._animationsDisabled;
 const cloneIfNotShared = (cached, shared) => shared ? cached : Object.assign({}, cached);
 const canUseStack = (canStack, meta) => canStack && !meta.hidden && meta._stacked;
 const canFastMinMax = (sorted, stack, isDefault) => !sorted && !stack && isDefault;
@@ -374,15 +376,24 @@ function hasZoomBounds(meta) {
   return !!(b && (b.min > -Infinity || b.max < Infinity));
 }
 
-function insertSynced(controller, start, count, reset) {
-  const iScale = !controller._parsing && reset && controller._cachedMeta.iScale;
+function initElements(controller, start, count) {
+  const {chart, _cachedMeta: meta} = controller;
+  if (!chart.chartArea) {
+    return;
+  }
+  const iScale = !controller._parsing && meta.iScale;
   const labels = iScale && iScale._labels;
   const len = labels && labels.length;
-  controller._insertElements(start, count, reset);
-  if (labels) {
-    labels.length = len;
-  } else if (iScale && iScale._labels) {
-    iScale._labels = undefined;
+  meta._ins = true;
+  try {
+    controller.updateElements(meta.data, start, count, 'reset');
+  } finally {
+    meta._ins = false;
+    if (labels) {
+      labels.length = len;
+    } else if (iScale && iScale._labels) {
+      iScale._labels = undefined;
+    }
   }
 }
 
@@ -851,7 +862,7 @@ export default class DatasetController {
 	 */
   _update(mode) {
     const meta = this._cachedMeta;
-    if (meta._ax > 1 && (isDirectUpdateMode(mode) || this.chart._animationsDisabled)) {
+    if (meta._ax > 1 && _isDirect(this, mode)) {
       meta._ax = 0;
     }
     this.update(mode || 'default');
@@ -1038,7 +1049,7 @@ export default class DatasetController {
 	 * @protected
 	 */
   includeOptions(mode, sharedOptions) {
-    return !sharedOptions || isDirectUpdateMode(mode) || this.chart._animationsDisabled;
+    return !sharedOptions || _isDirect(this, mode);
   }
 
   /**
@@ -1087,7 +1098,7 @@ export default class DatasetController {
     if (!sharedOptions || mode === 'reset') {
       return;
     }
-    const anims = mode !== 'none' && !this.chart._animationsDisabled && this._resolveAnimations(undefined, mode);
+    const anims = !_isDirect(this, mode) && this._resolveAnimations(undefined, mode);
     if (anims && (!anims._properties || anims._properties.size)) {
       anims.update(sharedOptions, newOptions);
       return;
@@ -1168,13 +1179,16 @@ export default class DatasetController {
       this.parse(0, count);
     }
 
+    const initNew = resetNewElements !== false || hasZoomBounds(this._cachedMeta);
     if (numData > numMeta) {
-      insertSynced(this, numMeta, numData - numMeta, resetNewElements !== false || hasZoomBounds(this._cachedMeta));
+      this._insertElements(numMeta, numData - numMeta, initNew);
     } else if (numData < numMeta) {
       this._removeElements(numData, numMeta - numData);
     }
 
-    this._resetElements(newElements);
+    if (initNew) {
+      this._resetElements(newElements);
+    }
   }
 
   /**
@@ -1193,7 +1207,7 @@ export default class DatasetController {
       if (isNew && start < 0) {
         start = i;
       } else if (!isNew && start >= 0) {
-        this.updateElements(data, start, i - start, 'reset');
+        initElements(this, start, i - start);
         start = -1;
       }
     }
@@ -1237,7 +1251,7 @@ export default class DatasetController {
     this.parse(start, count);
 
     if (resetNewElements) {
-      this.updateElements(data, start, count, 'reset');
+      initElements(this, start, count);
     }
   }
 

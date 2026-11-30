@@ -1,4 +1,4 @@
-import DatasetController from '../core/core.datasetController.js';
+import DatasetController, {_isDirect} from '../core/core.datasetController.js';
 import {_fn} from '../core/core.fast.js';
 import {isNullOrUndef} from '../helpers/index.js';
 import {_int16Range, _limitValue, isNumber} from '../helpers/helpers.math.js';
@@ -16,18 +16,18 @@ function getPixel(scale, fast, val, index) {
   return _int16Range(scale._startPixel + (scale._reversePixels ? 1 - d : d) * scale._length);
 }
 
-function skipRange(points, start, end) {
-  for (let i = start; i < end; ++i) {
-    points[i].skip = true;
-  }
-}
-
-const isDirect = (disabled, mode) => disabled || mode === 'reset' || mode === 'none';
-
-function skipOutside(points, start, end, active) {
-  if (active) {
-    skipRange(points, 0, start);
-    skipRange(points, end, points.length);
+function updateOutside(ctrl, points, s, e, mode, skip, shared) {
+  for (let i = 0, len = points.length; i < len; ++i) {
+    if (i === s && (i = e) >= len) {
+      break;
+    }
+    const pt = points[i];
+    if (skip) {
+      pt.skip = true;
+    }
+    if (shared && pt.options !== shared) {
+      ctrl.updateElement(pt, i, {options: shared}, mode);
+    }
   }
 }
 
@@ -132,23 +132,26 @@ export function updateLineDataset(ctrl, mode, keepLine) {
     start = 0;
     count = points.length;
   }
-  skipOutside(points, start, start + count, keepLine && isDirect(animationsDisabled, mode));
   ctrl.updateElements(points, start, count, mode);
 }
 
-export function updateLineElements(ctrl, points, start, count, mode) {
+/**
+ * @param {boolean} [skipOut]
+ */
+export function updateLineElements(ctrl, points, start, count, mode, skipOut) {
   const meta = ctrl._cachedMeta;
   const {sharedOptions, includeOptions} = ctrl._getSharedOptions(start, mode);
   const pointsCount = points.length;
-  if (meta._fs) {
-    start = 0;
-    count = pointsCount;
-  }
   const s = _limitValue(start, 0, pointsCount);
   const e = _limitValue(start + count, s, pointsCount);
+  // @ts-ignore
+  const direct = _isDirect(ctrl, mode);
+  const skip = skipOut && direct && !meta._ins;
+  const shared = meta._fs && sharedOptions;
+  if (skip || shared) {
+    updateOutside(ctrl, points, s, e, mode, skip, shared);
+  }
   if (s < e) {
-    // @ts-ignore
-    const direct = isDirect(ctrl.chart._animationsDisabled, mode);
     // @ts-ignore
     const parsedArr = ctrl.getParsed === DatasetController.prototype.getParsed && meta._parsed;
     updatePoints(ctrl, meta, points, s, e, mode, direct, parsedArr, sharedOptions, includeOptions);
