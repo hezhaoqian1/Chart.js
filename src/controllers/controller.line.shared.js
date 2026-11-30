@@ -1,4 +1,4 @@
-import DatasetController, {_isDirect} from '../core/core.datasetController.js';
+import DatasetController, {_isDirect, _pruneAnims} from '../core/core.datasetController.js';
 import {_fn} from '../core/core.fast.js';
 import {isNullOrUndef} from '../helpers/index.js';
 import {_int16Range, _limitValue, isNumber} from '../helpers/helpers.math.js';
@@ -16,7 +16,8 @@ function getPixel(scale, fast, val, index) {
   return _int16Range(scale._startPixel + (scale._reversePixels ? 1 - d : d) * scale._length);
 }
 
-function updateOutside(ctrl, points, s, e, mode, skip, shared) {
+function updateOutside(ctrl, points, s, e, skip, shared) {
+  let cancelled = false;
   for (let i = 0, len = points.length; i < len; ++i) {
     if (i === s && (i = e) >= len) {
       break;
@@ -26,8 +27,16 @@ function updateOutside(ctrl, points, s, e, mode, skip, shared) {
       pt.skip = true;
     }
     if (shared && pt.options !== shared) {
-      ctrl.updateElement(pt, i, {options: shared}, mode);
+      const anims = pt.options && pt.options.$animations;
+      if (anims) {
+        _pruneAnims(null, anims);
+        cancelled = true;
+      }
+      pt.options = shared;
     }
+  }
+  if (cancelled) {
+    _pruneAnims(ctrl.chart);
   }
 }
 
@@ -150,7 +159,7 @@ export function updateLineElements(ctrl, points, start, count, mode, skipOut) {
   const skip = skipOut && direct && !meta._ins;
   const shared = meta._fs && sharedOptions;
   if (skip || shared) {
-    updateOutside(ctrl, points, s, e, mode, skip, shared);
+    updateOutside(ctrl, points, s, e, skip, shared);
   }
   if (s < e) {
     // @ts-ignore

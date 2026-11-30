@@ -281,13 +281,26 @@ function commitParsed(meta, parsed, start, count, replace, full) {
   meta._sorted = sorted;
 }
 
-function cancelSharedAnims(chart, anims) {
-  const entry = anims && animator._charts.get(chart);
+/**
+ * @param {any} chart
+ * @param {any} [anims]
+ */
+export function _pruneAnims(chart, anims) {
   if (anims) {
     Object.values(anims).forEach(a => a && a.cancel());
   }
+  const entry = chart && animator._charts.get(chart);
   if (entry && entry.items.length && !(entry.items = entry.items.filter(a => a._active)).length) {
-    entry.running = false;
+    entry.running = entry.initial = false;
+  }
+}
+
+function cancelSharedAnims(controller, shared = controller._sharedOptions, keep) {
+  if (shared && shared.$animations) {
+    _pruneAnims(controller.chart, shared.$animations);
+  }
+  if (!keep) {
+    controller._sharedOptions = undefined;
   }
 }
 
@@ -541,6 +554,7 @@ export default class DatasetController {
     if (meta._stacked) {
       clearStacks(meta);
     }
+    cancelSharedAnims(this);
     meta._st = undefined;
   }
 
@@ -857,6 +871,9 @@ export default class DatasetController {
 	 */
   _update(mode) {
     const meta = this._cachedMeta;
+    if (mode === 'reset') {
+      cancelSharedAnims(this, this._sharedOptions, true);
+    }
     if (meta._ax > 1 && _isDirect(this, mode)) {
       meta._ax = 0;
     }
@@ -1060,7 +1077,7 @@ export default class DatasetController {
     const includeOptions = this.includeOptions(mode, sharedOptions) || newlyShared;
     this.updateSharedOptions(sharedOptions, mode, firstOpts);
     if (!sharedOptions) {
-      this._sharedOptions = undefined;
+      cancelSharedAnims(this, previouslySharedOptions);
       meta._st = meta._ns = false;
     } else if (newlyShared) {
       meta._ns = reset && meta._st === false;
@@ -1095,10 +1112,12 @@ export default class DatasetController {
     }
     const anims = !_isDirect(this, mode) && this._resolveAnimations(undefined, mode);
     if (anims && (!anims._properties || anims._properties.size)) {
-      anims.update(sharedOptions, newOptions);
+      if (!anims.update(sharedOptions, newOptions) && sharedOptions.$animations) {
+        _pruneAnims(this.chart);
+      }
       return;
     }
-    cancelSharedAnims(this.chart, sharedOptions.$animations);
+    cancelSharedAnims(this, sharedOptions, true);
     Object.assign(sharedOptions, newOptions);
   }
 

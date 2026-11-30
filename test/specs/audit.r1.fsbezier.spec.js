@@ -254,4 +254,70 @@ describe('Audit R1 + NB #5 (P1): meta._fs zoomed LineController Bezier stability
       expect(meta.data[i].skip).toBe(i < winStart || i >= winEnd);
     }
   });
+
+  for (const type of ['line', 'scatter']) {
+    it(`R1-5 (updateOutside anim leak): should directly attach sharedOptions to off-screen points without spawning leaked animations on zoomed animated switch (${type})`, function() {
+      const chart = window.acquireChart({
+        type,
+        data: {
+          datasets: [{
+            label: `ZoomedAnimFs-${type}`,
+            data: makeZoomedLineData(),
+            pointRadius: (ctx) => (ctx.dataIndex === 3 ? 6 : 3)
+          }]
+        },
+        options: {
+          animation: false,
+          responsive: false,
+          scales: {
+            x: {type: 'linear', min: 3, max: 4},
+            y: {type: 'linear', min: 0, max: 100}
+          }
+        }
+      }, {canvas: {width: 300, height: 200}});
+
+      try {
+        const meta = chart.getDatasetMeta(0);
+        const ctrl = meta.controller;
+        chart.update();
+
+        const winStart = ctrl._drawStart;
+        const winEnd = winStart + ctrl._drawCount;
+        expect(winStart).toBeGreaterThan(0);
+        expect(winEnd).toBeLessThan(meta.data.length);
+        const oldPt0Opts = meta.data[0].options;
+        const oldLastOpts = meta.data[meta.data.length - 1].options;
+
+        chart.options.animation = {duration: 400};
+        chart.data.datasets[0].pointRadius = 10;
+        chart.update();
+
+        const shared = ctrl._sharedOptions;
+        expect(shared).toBeDefined();
+        expect(meta.data[0].options).toBe(shared);
+        expect(meta.data[meta.data.length - 1].options).toBe(shared);
+        expect(oldPt0Opts.$animations).toBeUndefined();
+        expect(oldLastOpts.$animations).toBeUndefined();
+
+        // Interrupt mid-flight and zoom out: off-screen points must NOT remain detached at stale radius.
+        chart.stop();
+        chart.options.scales.x.min = 0;
+        chart.options.scales.x.max = 9;
+        chart.update();
+        expect(meta.data[0].options).toBe(shared);
+        expect(meta.data[meta.data.length - 1].options).toBe(shared);
+
+        // Immediately switch to radius=15 via update('none') and verify off-screen points reflect 15 cleanly.
+        chart.data.datasets[0].pointRadius = 15;
+        chart.update('none');
+
+        expect(meta.data[0].options).toBe(shared);
+        expect(meta.data[0].options.radius).toBe(15);
+        expect(meta.data[meta.data.length - 1].options).toBe(shared);
+        expect(meta.data[meta.data.length - 1].options.radius).toBe(15);
+      } finally {
+        chart.stop();
+      }
+    });
+  }
 });

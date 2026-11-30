@@ -203,4 +203,343 @@ describe('Audit Bug 5 & New Bug A (P1): DatasetController.updateSharedOptions mi
       }
     });
   }
+
+  for (const chartType of ['line', 'scatter']) {
+    it(`B5-4 (Issue #2): should cancel looping sharedOptions animations and stop rAF when switching static -> scriptable with animation: false (${chartType})`, async function() {
+      const chart = window.acquireChart({
+        type: chartType,
+        data: {
+          datasets: [{
+            label: `LoopToScriptable-${chartType}`,
+            data: [{x: 10, y: 10}, {x: 20, y: 30}, {x: 30, y: 20}],
+            pointRadius: 3
+          }]
+        },
+        options: {
+          animation: false,
+          responsive: false,
+          scales: {
+            x: {type: 'linear', min: 0, max: 40},
+            y: {type: 'linear', min: 0, max: 40}
+          }
+        }
+      }, {canvas: {width: 300, height: 200}});
+
+      try {
+        const dataset = chart.data.datasets[0];
+        const meta = chart.getDatasetMeta(0);
+        const shared = meta.controller._sharedOptions;
+
+        chart.options.animation = {duration: 200, loop: true};
+        dataset.pointRadius = 12;
+        chart.update();
+
+        await waitFrames(2);
+        expect(shared.$animations.radius.active()).toBe(true);
+        expect(Chart.animator.has(chart)).toBe(true);
+        expect(Chart.animator.running(chart)).toBe(true);
+
+        const drawSpy = vi.spyOn(chart, 'draw');
+
+        chart.options.animation = false;
+        dataset.pointRadius = (ctx) => (ctx.dataIndex + 1) * 4;
+        chart.update();
+
+        expect(shared.$animations.radius.active()).toBe(false);
+        expect(meta.controller._sharedOptions).toBeUndefined();
+        expect(Chart.animator.has(chart)).toBe(false);
+        expect(Chart.animator.running(chart)).toBe(false);
+        expect(drawSpy).toHaveBeenCalledTimes(1);
+        expect(meta.data[0].options.radius).toBe(4);
+        expect(meta.data[2].options.radius).toBe(12);
+
+        await waitFrames(3);
+        expect(Chart.animator.has(chart)).toBe(false);
+        expect(Chart.animator.running(chart)).toBe(false);
+        expect(Chart.animator._running).toBe(false);
+        expect(drawSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        chart.stop();
+      }
+    });
+
+    it(`B5-5 (Issue #2): should synchronously redraw and cancel finite sharedOptions animations when switching static -> scriptable via update("none") (${chartType})`, async function() {
+      const chart = window.acquireChart({
+        type: chartType,
+        data: {
+          datasets: [{
+            label: `FiniteToScriptable-${chartType}`,
+            data: [{x: 10, y: 10}, {x: 20, y: 30}, {x: 30, y: 20}],
+            pointRadius: 3
+          }]
+        },
+        options: {
+          animation: false,
+          responsive: false,
+          scales: {
+            x: {type: 'linear', min: 0, max: 40},
+            y: {type: 'linear', min: 0, max: 40}
+          }
+        }
+      }, {canvas: {width: 300, height: 200}});
+
+      try {
+        const dataset = chart.data.datasets[0];
+        const meta = chart.getDatasetMeta(0);
+        const shared = meta.controller._sharedOptions;
+
+        chart.options.animation = {duration: 1000};
+        dataset.pointRadius = 15;
+        chart.update();
+
+        await waitFrames(2);
+        expect(shared.$animations.radius.active()).toBe(true);
+        expect(Chart.animator.has(chart)).toBe(true);
+
+        const drawSpy = vi.spyOn(chart, 'draw');
+
+        dataset.pointRadius = (ctx) => (ctx.dataIndex + 1) * 5;
+        chart.update('none');
+
+        expect(shared.$animations.radius.active()).toBe(false);
+        expect(meta.controller._sharedOptions).toBeUndefined();
+        expect(Chart.animator.has(chart)).toBe(false);
+        expect(Chart.animator.running(chart)).toBe(false);
+        expect(drawSpy).toHaveBeenCalledTimes(1);
+        expect(meta.data[0].options.radius).toBe(5);
+        expect(meta.data[2].options.radius).toBe(15);
+
+        await waitFrames(3);
+        expect(Chart.animator.has(chart)).toBe(false);
+        expect(drawSpy).toHaveBeenCalledTimes(1);
+      } finally {
+        chart.stop();
+      }
+    });
+
+    it(`B5-8 (Guard): should not cancel a live retargeted sharedOptions animation on a second animated update (${chartType})`, async function() {
+      const chart = window.acquireChart({
+        type: chartType,
+        data: {
+          datasets: [{
+            label: `RetargetShared-${chartType}`,
+            data: [{x: 10, y: 10}, {x: 20, y: 30}, {x: 30, y: 20}],
+            pointRadius: 3
+          }]
+        },
+        options: {
+          animation: false,
+          responsive: false,
+          scales: {
+            x: {type: 'linear', min: 0, max: 40},
+            y: {type: 'linear', min: 0, max: 40}
+          }
+        }
+      }, {canvas: {width: 300, height: 200}});
+
+      try {
+        const dataset = chart.data.datasets[0];
+        const shared = chart.getDatasetMeta(0).controller._sharedOptions;
+
+        chart.options.animation = {duration: 1000};
+        dataset.pointRadius = 10;
+        chart.update();
+
+        await waitFrames(2);
+        const origAnim = shared.$animations.radius;
+        expect(origAnim.active()).toBe(true);
+        expect(origAnim._to).toBe(10);
+
+        dataset.pointRadius = 20;
+        chart.update();
+
+        expect(shared.$animations.radius).toBe(origAnim);
+        expect(shared.$animations.radius.active()).toBe(true);
+        expect(shared.$animations.radius._to).toBe(20);
+        expect(Chart.animator.has(chart)).toBe(true);
+        expect(Chart.animator.running(chart)).toBe(true);
+
+        await waitFrames(2);
+        expect(shared.$animations.radius.active()).toBe(true);
+        expect(shared.$animations.radius._to).toBe(20);
+        expect(Chart.animator.running(chart)).toBe(true);
+      } finally {
+        chart.stop();
+      }
+    });
+  }
+
+  it('B5-6a (_destroy rAF leak): should cancel looping sharedOptions animations when a dataset is removed via datasets.splice(0, 1)', async function() {
+    const chart = window.acquireChart({
+      type: 'line',
+      data: {
+        datasets: [{
+          label: 'RemoveLoop',
+          data: [{x: 10, y: 10}, {x: 20, y: 30}],
+          pointRadius: 3
+        }]
+      },
+      options: {
+        animation: false,
+        responsive: false,
+        scales: {
+          x: {type: 'linear', min: 0, max: 40},
+          y: {type: 'linear', min: 0, max: 40}
+        }
+      }
+    }, {canvas: {width: 300, height: 200}});
+
+    try {
+      const shared = chart.getDatasetMeta(0).controller._sharedOptions;
+
+      chart.options.animation = {duration: 200, loop: true};
+      chart.data.datasets[0].pointRadius = 12;
+      chart.update();
+
+      await waitFrames(2);
+      expect(shared.$animations.radius.active()).toBe(true);
+      expect(Chart.animator.has(chart)).toBe(true);
+
+      const drawSpy = vi.spyOn(chart, 'draw');
+
+      chart.data.datasets.splice(0, 1);
+      chart.update();
+
+      expect(shared.$animations.radius.active()).toBe(false);
+      expect(Chart.animator.has(chart)).toBe(false);
+      expect(Chart.animator.running(chart)).toBe(false);
+      expect(drawSpy).toHaveBeenCalledTimes(1);
+
+      await waitFrames(3);
+      expect(Chart.animator.has(chart)).toBe(false);
+      expect(Chart.animator._running).toBe(false);
+      expect(drawSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      chart.stop();
+    }
+  });
+
+  it('B5-6b (_destroy rAF leak): should cancel looping sharedOptions animations when dataset.type changes from line to bar mid-flight', async function() {
+    const chart = window.acquireChart({
+      type: 'line',
+      data: {
+        labels: ['A', 'B', 'C'],
+        datasets: [{
+          type: 'line',
+          label: 'TypeSwitchLoop',
+          data: [10, 20, 30],
+          pointRadius: 3
+        }]
+      },
+      options: {
+        animation: false,
+        responsive: false
+      }
+    }, {canvas: {width: 300, height: 200}});
+
+    try {
+      const oldShared = chart.getDatasetMeta(0).controller._sharedOptions;
+
+      chart.options.animation = {duration: 200, loop: true};
+      chart.data.datasets[0].pointRadius = 12;
+      chart.update();
+
+      await waitFrames(2);
+      expect(oldShared.$animations.radius.active()).toBe(true);
+      expect(Chart.animator.has(chart)).toBe(true);
+
+      const drawSpy = vi.spyOn(chart, 'draw');
+
+      chart.data.datasets[0].type = 'bar';
+      chart.options.animation = false;
+      chart.update();
+
+      expect(oldShared.$animations.radius.active()).toBe(false);
+      expect(chart.getDatasetMeta(0).type).toBe('bar');
+      expect(Chart.animator.has(chart)).toBe(false);
+      expect(Chart.animator.running(chart)).toBe(false);
+      expect(drawSpy).toHaveBeenCalledTimes(1);
+
+      await waitFrames(3);
+      expect(Chart.animator.has(chart)).toBe(false);
+      expect(Chart.animator._running).toBe(false);
+      expect(drawSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      chart.stop();
+    }
+  });
+
+  it('B5-7 (reset keep=true + Guard): should cancel in-flight sharedOptions anims on update("reset") while preserving _sharedOptions identity across all 20 points on zoomed line', async function() {
+    const data = [];
+    for (let i = 0; i < 20; ++i) {
+      data.push({x: i, y: (i % 5) * 20});
+    }
+    const chart = window.acquireChart({
+      type: 'line',
+      data: {
+        datasets: [{
+          label: 'ZoomedResetShared',
+          data,
+          pointRadius: 3
+        }]
+      },
+      options: {
+        animation: false,
+        responsive: false,
+        scales: {
+          x: {type: 'linear', min: 8, max: 12},
+          y: {type: 'linear', min: 0, max: 100}
+        }
+      }
+    }, {canvas: {width: 300, height: 200}});
+
+    try {
+      const dataset = chart.data.datasets[0];
+      const meta = chart.getDatasetMeta(0);
+      const ctrl = meta.controller;
+
+      chart.update();
+      const shared = ctrl._sharedOptions;
+      expect(shared).toBeDefined();
+      expect(ctrl._drawStart).toBeGreaterThan(0);
+      expect(ctrl._drawStart + ctrl._drawCount).toBeLessThan(20);
+
+      chart.options.animation = {duration: 1000};
+      dataset.pointRadius = 15;
+      chart.update();
+
+      await waitFrames(2);
+      expect(shared.$animations.radius.active()).toBe(true);
+      expect(Chart.animator.has(chart)).toBe(true);
+
+      const drawSpy = vi.spyOn(chart, 'draw');
+
+      chart.update('reset');
+
+      expect(shared.$animations.radius.active()).toBe(false);
+      expect(Chart.animator.has(chart)).toBe(false);
+      expect(Chart.animator.running(chart)).toBe(false);
+      expect(drawSpy).toHaveBeenCalledTimes(1);
+
+      expect(ctrl._sharedOptions).toBe(shared);
+      for (let i = 0; i < meta.data.length; ++i) {
+        expect(meta.data[i].options).toBe(shared);
+      }
+
+      await waitFrames(3);
+      expect(Chart.animator.has(chart)).toBe(false);
+      expect(drawSpy).toHaveBeenCalledTimes(1);
+
+      chart.options.scales.x.min = 0;
+      chart.options.scales.x.max = 19;
+      dataset.pointRadius = 9;
+      chart.update('none');
+      for (let i = 0; i < meta.data.length; ++i) {
+        expect(meta.data[i].options).toBe(shared);
+        expect(meta.data[i].options.radius).toBe(9);
+      }
+    } finally {
+      chart.stop();
+    }
+  });
 });
