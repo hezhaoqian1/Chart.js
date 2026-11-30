@@ -182,6 +182,10 @@ const addIfFound = (set, obj, key) => {
   }
 };
 
+const attach = (resolver, context, descriptorDefaults) => isObject(context)
+  ? _attachContext(resolver, context, undefined, descriptorDefaults)
+  : resolver;
+
 export default class Config {
   constructor(config) {
     this._config = initConfig(config);
@@ -377,18 +381,15 @@ export default class Config {
    */
   resolveNamedOptions(scopes, names, context, prefixes = ['']) {
     const result = {$shared: true};
-    const {resolver, subPrefixes} = getResolver(this._resolverCache, scopes, prefixes);
-    let options = resolver;
-    if (needContext(resolver, names)) {
+    const [resolver, sub] = getResolver(this._resolverCache, scopes, prefixes);
+    if (needContext(resolver, names, sub, result)) {
       result.$shared = false;
       context = isFunction(context) ? context() : context;
       // subResolver is passed to scriptable options. It should not resolve to hover options.
-      const subResolver = this.createResolver(scopes, context, subPrefixes);
-      options = _attachContext(resolver, context, subResolver);
-    }
-
-    for (const prop of names) {
-      result[prop] = options[prop];
+      const options = _attachContext(resolver, context, attach(sub, context));
+      for (const prop of names) {
+        result[prop] = options[prop];
+      }
     }
     return result;
   }
@@ -400,10 +401,7 @@ export default class Config {
    * @param {{scriptable: boolean, indexable: boolean, allKeys?: boolean}} [descriptorDefaults]
    */
   createResolver(scopes, context, prefixes = [''], descriptorDefaults) {
-    const {resolver} = getResolver(this._resolverCache, scopes, prefixes);
-    return isObject(context)
-      ? _attachContext(resolver, context, undefined, descriptorDefaults)
-      : resolver;
+    return attach(getResolver(this._resolverCache, scopes, prefixes)[0], context, descriptorDefaults);
   }
 }
 
@@ -417,29 +415,34 @@ function getResolver(resolverCache, scopes, prefixes) {
   let cached = cache.get(cacheKey);
   if (!cached) {
     const resolver = _createResolver(scopes, prefixes);
-    cached = {
+    const subPrefixes = prefixes.filter(p => !p.toLowerCase().includes('hover'));
+    cached = [
       resolver,
-      subPrefixes: prefixes.filter(p => !p.toLowerCase().includes('hover'))
-    };
+      subPrefixes.length < prefixes.length ? getResolver(resolverCache, scopes, subPrefixes)[0] : resolver
+    ];
     cache.set(cacheKey, cached);
   }
   return cached;
 }
 
-const hasFunction = value => isObject(value)
-  && Object.getOwnPropertyNames(value).some((key) => isFunction(value[key]));
+const hasFunction = value => isFunction(value) || (isObject(value)
+  && Object.getOwnPropertyNames(value).some((key) => isFunction(value[key])));
 
-function needContext(proxy, names) {
+function needContext(proxy, names, sub, result) {
   const {isScriptable, isIndexable} = _descriptors(proxy);
+  const dynamic = (prop, value) => (isScriptable(prop) && hasFunction(value))
+    || (isIndexable(prop) && isArray(value));
 
   for (const prop of names) {
-    const scriptable = isScriptable(prop);
-    const indexable = isIndexable(prop);
-    const value = (indexable || scriptable) && proxy[prop];
-    if ((scriptable && (isFunction(value) || hasFunction(value)))
-      || (indexable && isArray(value))) {
-      return true;
+    let value = proxy[prop];
+    if (dynamic(prop, value)) {
+      const key = isFunction(value) && /** @type {any} */ (value)._h;
+      if (!key || dynamic(key, sub[key])) {
+        return true;
+      }
+      value = value(undefined, sub);
     }
+    result[prop] = value;
   }
   return false;
 }

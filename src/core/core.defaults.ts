@@ -11,6 +11,9 @@ export const descriptors = Object.create(null);
 // Rejected even where they are own properties: `prototype` is own on a
 // function or class stored in the defaults, and the other two lead to a
 // prototype on any node.
+const hoverColor = (prop: string) =>
+  Object.assign((_ctx: unknown, options: AnyObject) => getHoverColor(options[prop]), {_h: prop}) as unknown as (ctx: unknown, options: AnyObject) => CanvasGradient;
+
 const UNSAFE_KEYS = ['__proto__', 'prototype', 'constructor'];
 
 const hasOwn = (object: object, key: string) => Object.prototype.hasOwnProperty.call(object, key);
@@ -147,9 +150,9 @@ export class Defaults {
       weight: null
     };
     this.hover = {};
-    this.hoverBackgroundColor = (_ctx, options) => getHoverColor(options.backgroundColor);
-    this.hoverBorderColor = (_ctx, options) => getHoverColor(options.borderColor);
-    this.hoverColor = (_ctx, options) => getHoverColor(options.color);
+    this.hoverBackgroundColor = hoverColor('backgroundColor');
+    this.hoverBorderColor = hoverColor('borderColor');
+    this.hoverColor = hoverColor('color');
     this.indexAxis = 'x';
     this.interaction = {
       mode: 'nearest',
