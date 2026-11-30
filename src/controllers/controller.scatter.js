@@ -98,7 +98,7 @@ export default class ScatterController extends DatasetController {
     for (let i = 0; i < data.length; ++i) {
       const opts = this.resolveDataElementOptions(i);
       max = Math.max(max, data[i].size(opts));
-      if (opts.$shared && data[0].size === _fn[10]) {
+      if (opts.$shared && data[0].size === _fn[9]) {
         break;
       }
     }

@@ -357,7 +357,7 @@ function getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin,
       continue;
     }
     const raw = parsed[scaleAxis];
-    if (Number.isFinite(raw) || isFinite(raw)) {
+    if (isFinite(raw)) {
       const val = +raw;
       if (val < min) {
         min = val;
@@ -368,6 +368,24 @@ function getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin,
     }
   }
   return {min, max};
+}
+
+function getMinMaxSlow(ctrl, scale, _parsed, start, end, sorted, stack, scaleAxis, otherAxis, otherMin, otherMax) {
+  const range = {min: Infinity, max: -Infinity};
+  for (let dir = 0; dir <= (sorted ? 1 : 0); ++dir) {
+    const step = dir ? -1 : 1;
+    const to = dir ? -1 : end;
+    for (let i = dir ? end - 1 : start; i * step < to * step; i += step) {
+      const parsed = _parsed[i];
+      if (!skipParsed(parsed, scaleAxis, otherAxis, otherMin, otherMax)) {
+        ctrl.updateRangeFromParsed(range, scale, parsed, stack);
+        if (sorted) {
+          break;
+        }
+      }
+    }
+  }
+  return range;
 }
 
 function hasZoomBounds(meta) {
@@ -795,30 +813,7 @@ export default class DatasetController {
       return getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin, otherMax);
     }
 
-    const range = {min: Number.POSITIVE_INFINITY, max: Number.NEGATIVE_INFINITY};
-    let i, parsed;
-
-    for (i = start; i < end; ++i) {
-      parsed = _parsed[i];
-      if (!skipParsed(parsed, scaleAxis, otherAxis, otherMin, otherMax)) {
-        this.updateRangeFromParsed(range, scale, parsed, stack);
-        if (sorted) {
-          // if the data is sorted, we don't need to check further from this end of array
-          break;
-        }
-      }
-    }
-    if (sorted) {
-      // in the sorted case, find first non-skipped value from other end of array
-      for (i = end - 1; i >= 0; --i) {
-        parsed = _parsed[i];
-        if (!skipParsed(parsed, scaleAxis, otherAxis, otherMin, otherMax)) {
-          this.updateRangeFromParsed(range, scale, parsed, stack);
-          break;
-        }
-      }
-    }
-    return range;
+    return getMinMaxSlow(this, scale, _parsed, start, end, sorted, stack, scaleAxis, otherAxis, otherMin, otherMax);
   }
 
   getAllParsedValues(scale) {

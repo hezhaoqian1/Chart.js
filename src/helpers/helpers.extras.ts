@@ -102,24 +102,23 @@ export function _getStartAndCountOfVisiblePoints(meta: ChartMeta<'line' | 'scatt
     const reverse = (iScale as AxisScale)._reversePixels;
     const {min, max, minDefined, maxDefined} = iScale.getUserBounds();
 
-    if (minDefined) {
-      start = Math.min(
-        _lookupAxis(_parsed as unknown as LookupTable, axis, false, min),
-        animationsDisabled ? pointCount : _lookupAxis(points as unknown as LookupTable, axis, reverse, iScale.getPixelForValue(min)));
-      start = _limitValue(_findDefined(meta, start, -1), 0, pointCount - 1);
-    }
-    if (maxDefined) {
-      let end = Math.max(
-        _lookupAxis(_parsed as unknown as LookupTable, axis, false, max, true),
-        animationsDisabled ? -1 : _lookupAxis(points as unknown as LookupTable, axis, reverse, iScale.getPixelForValue(max), true));
-      end = _findDefined(meta, end, 1) + 1;
-      count = _limitValue(end, start, pointCount) - start;
-    } else {
-      count = pointCount - start;
+    if (minDefined || maxDefined) {
+      const lookup = (val: number, last?: boolean) =>
+        Math[last ? 'max' : 'min'](
+          _lookupAxis(_parsed as unknown as LookupTable, axis, false, val, last),
+          animationsDisabled ? (last ? -1 : pointCount) : _lookupAxis(points as unknown as LookupTable, axis, reverse, iScale.getPixelForValue(val), last)
+        );
+      if (minDefined) {
+        start = _limitValue(_findDefined(meta, lookup(min), -1), 0, pointCount - 1);
+      }
+      if (maxDefined) {
+        count = _limitValue(_findDefined(meta, lookup(max, true), 1) + 1, start, pointCount) - start;
+      } else {
+        count = pointCount - start;
+      }
     }
   }
 
-  (meta as {_pr?: boolean})._pr = start > 0 || count < pointCount;
   return {start, count};
 }
 
@@ -139,7 +138,6 @@ export function _scaleRangesChanged(meta) {
   };
   if (!_scaleRanges) {
     meta._scaleRanges = newRanges;
-    meta._pr = false;
     return true;
   }
   const changed = _scaleRanges.xmin !== xScale.min
@@ -148,8 +146,5 @@ export function _scaleRangesChanged(meta) {
 		|| _scaleRanges.ymax !== yScale.max;
 
   Object.assign(_scaleRanges, newRanges);
-  if (changed) {
-    meta._pr = false;
-  }
   return changed;
 }

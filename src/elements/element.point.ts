@@ -11,7 +11,7 @@ import type {
 
 const XY_PROPS: ['x', 'y'] = ['x', 'y'];
 
-const getXY = (el: PointElement, useFinalPosition?: boolean) => (useFinalPosition && el.$animations) || el.getProps !== _fn[9] ? el.getProps(XY_PROPS, useFinalPosition) : el;
+const getXY = (el: PointElement, useFinalPosition?: boolean) => (useFinalPosition && el.$animations) || el.getProps !== _fn[8] ? el.getProps(XY_PROPS, useFinalPosition) : el;
 
 function inRange(el: PointElement, pos: number, axis: 'x' | 'y', useFinalPosition?: boolean) {
   const options = el.options;
@@ -111,7 +111,7 @@ export default class PointElement extends Element<PointProps, PointOptions & Poi
   }
 }
 
-let origPt: unknown[] | 0 = /* #__PURE__ */ ((p = PointElement.prototype) => [p.draw, p.inRange, p.getRange, p.getCenterPoint, p.inXRange, p.inYRange, p.getProps, p.size])();
+let origPt: unknown[] | 0 = /* #__PURE__ */ ((p = PointElement.prototype) => [p.draw, p.inRange, p.getCenterPoint, p.inXRange, p.inYRange, p.getProps, p.size])();
 
 function markDraw() {
   if (origPt) {

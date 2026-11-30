@@ -132,6 +132,7 @@ export function updateLineDataset(ctrl, mode, keepLine) {
     start = 0;
     count = points.length;
   }
+  meta._pr = count < points.length;
   ctrl.updateElements(points, start, count, mode);
 }
 

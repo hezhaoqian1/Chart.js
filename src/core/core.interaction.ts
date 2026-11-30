@@ -57,23 +57,8 @@ function pointRange(o: Record<string, number> | undefined): number {
   return o ? Math.max(abs(o.radius || 0), abs(o.hoverRadius || 0)) + abs(o.hitRadius || 0) : 0;
 }
 
-function activePointRange(c: InteractionController, id: string | undefined, st?: StyledMap | false): number {
-  const opts = c._cachedDataOpts;
-  const active = id ? opts && opts[id + '-active'] : false;
-  if (active === false || st === false || (!active && st && st.size)) {
-    return NaN;
-  }
-  let max = pointRange(active);
-  if (st) {
-    st.forEach((_, el) => {
-      max = Math.max(max, pointRange(el.options));
-    });
-  }
-  return max;
-}
-
-const isDefaultPointHit = (el: InteractionElement) =>
-  el._pt && el.inRange === _fn[4] && el.getRange === _fn[5] && el.inXRange === _fn[7] && el.inYRange === _fn[8] && el.getProps === _fn[9];
+const isDefaultPointHit = (el: InteractionElement, shared: unknown, st: StyledMap | false | undefined) =>
+  !!shared && st !== false && el.inRange === _fn[4] && el.inXRange === _fn[6] && el.inYRange === _fn[7] && el.getProps === _fn[8];
 
 function getSharedRange(
   metaset: ChartMeta & {_st?: StyledMap | false},
@@ -81,56 +66,22 @@ function getSharedRange(
 ): number {
   const c = metaset.controller as InteractionController;
   const shared = c._sharedOptions;
-  if (!shared || !isDefaultPointHit(el)) {
+  const st = metaset._st;
+  if (!isDefaultPointHit(el, shared, st)) {
     return -1;
   }
-  const type = c.dataElementType;
-  return Math.max(pointRange(shared), activePointRange(c, type && type.id, metaset._st));
-}
-
-/**
- * Helper function to do binary search when possible
- * @param metaset - the dataset meta
- * @param axis - the axis mode. x|y|xy|r
- * @param position - the point to find, in relative coordinates
- * @param [intersect] - should the element intersect
- * @param [useFinalPosition] - use the element's animation target instead of current position
- * @returns indices to search data array between
- */
-function binarySearch(
-  metaset: ChartMeta,
-  axis: string,
-  position: Point,
-  intersect?: boolean,
-  useFinalPosition?: boolean
-): {lo: number, hi: number} {
-  const data = metaset.data as unknown as LookupTable;
-  const iScale = getSortedScale(metaset, position);
-  if (iScale) {
-    const searchAxis = iScale.axis as 'x' | 'y';
-    const value = position[searchAxis];
-    const reverse = iScale._reversePixels;
-
-    if (!intersect) {
-      if (axis === searchAxis) {
-        const {lo, hi} = (reverse ? _rlookupByKey : _lookupByKey)(data, searchAxis, value);
-        return {
-          lo: _expand(data, searchAxis, _findDefined(metaset, lo, -1), -1),
-          hi: _expand(data, searchAxis, _findDefined(metaset, hi, 1), 1)
-        };
-      }
-    } else if (!useFinalPosition && (axis === searchAxis || axis === 'xy')) {
-      const range = getSharedRange(metaset, data[0] as unknown as InteractionElement);
-      if (range >= 0) {
-        const delta = reverse ? -range : range;
-        return {
-          lo: _lookupAxis(data, searchAxis, reverse, value - delta),
-          hi: _lookupAxis(data, searchAxis, reverse, value + delta, true)
-        };
-      }
-    }
+  const id = c.dataElementType && c.dataElementType.id;
+  const active = id ? c._cachedDataOpts && c._cachedDataOpts[id + '-active'] : false;
+  if (active === false || (!active && st && st.size)) {
+    return -1;
   }
-  return {lo: 0, hi: data.length - 1};
+  let max = Math.max(pointRange(shared), pointRange(active));
+  if (st) {
+    st.forEach((_, item) => {
+      max = Math.max(max, pointRange(item.options));
+    });
+  }
+  return max;
 }
 
 function evaluateRange(
@@ -146,6 +97,42 @@ function evaluateRange(
       handler(element, datasetIndex, j);
     }
   }
+}
+
+function evaluateMetaset(
+  metaset: ChartMeta,
+  axis: string,
+  position: Point,
+  handler: (element: Element & VisualElement, datasetIndex: number, index: number) => void,
+  intersect?: boolean,
+  useFinalPosition?: boolean
+): void {
+  const data = metaset.data as InteractionElement[];
+  let lo = 0;
+  let hi = data.length - 1;
+  const iScale = getSortedScale(metaset, position);
+  if (iScale) {
+    const table = data as unknown as LookupTable;
+    const searchAxis = iScale.axis as 'x' | 'y';
+    const value = position[searchAxis];
+    const reverse = iScale._reversePixels;
+
+    if (!intersect) {
+      if (axis === searchAxis) {
+        const res = (reverse ? _rlookupByKey : _lookupByKey)(table, searchAxis, value);
+        lo = _expand(table, searchAxis, _findDefined(metaset, res.lo, -1), -1);
+        hi = _expand(table, searchAxis, _findDefined(metaset, res.hi, 1), 1);
+      }
+    } else if (!useFinalPosition && (axis === searchAxis || axis === 'xy')) {
+      const range = getSharedRange(metaset, data[0]);
+      if (range >= 0) {
+        const delta = reverse ? -range : range;
+        lo = _lookupAxis(table, searchAxis, reverse, value - delta);
+        hi = _lookupAxis(table, searchAxis, reverse, value + delta, true);
+      }
+    }
+  }
+  evaluateRange(data, metaset.index, lo, hi, handler);
 }
 
 /**
@@ -166,8 +153,7 @@ function evaluateInteractionItems(
   useFinalPosition?: boolean
 ): void {
   for (const metaset of chart.getSortedVisibleDatasetMetas() as ChartMeta[]) {
-    const {lo, hi} = binarySearch(metaset, axis, position, intersect, useFinalPosition);
-    evaluateRange(metaset.data as InteractionElement[], metaset.index, lo, hi, handler);
+    evaluateMetaset(metaset, axis, position, handler, intersect, useFinalPosition);
   }
 }
 
@@ -242,7 +228,7 @@ function searchNearestXY(
   const {index, data} = metaset;
   const iScale = getSortedScale(metaset, position);
   const first = data[0] as InteractionElement;
-  if (!iScale || first.getCenterPoint !== _fn[6] || first.getProps !== _fn[9]) {
+  if (!iScale || first.getCenterPoint !== _fn[5] || first.getProps !== _fn[8]) {
     evaluateRange(data as InteractionElement[], index, 0, data.length - 1, evaluate);
     return;
   }
