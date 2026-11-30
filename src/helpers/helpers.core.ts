@@ -35,14 +35,7 @@ export function isNullOrUndef(value: unknown): value is null | undefined {
  * @function
  */
 export function isArray<T = unknown>(value: unknown): value is T[] {
-  if (Array.isArray && Array.isArray(value)) {
-    return true;
-  }
-  const type = Object.prototype.toString.call(value);
-  if (type.slice(0, 7) === '[object' && type.slice(-6) === 'Array]') {
-    return true;
-  }
-  return false;
+  return Array.isArray(value) || (ArrayBuffer.isView(value) && 'BYTES_PER_ELEMENT' in value);
 }
 
 /**
@@ -51,7 +44,7 @@ export function isArray<T = unknown>(value: unknown): value is T[] {
  * @since 2.7.0
  */
 export function isObject(value: unknown): value is AnyObject {
-  return value !== null && Object.prototype.toString.call(value) === '[object Object]';
+  return typeof value === 'object' && value !== null && Object.prototype.toString.call(value) === '[object Object]';
 }
 
 /**

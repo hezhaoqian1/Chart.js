@@ -460,8 +460,11 @@ export default class Scale extends Element {
 
     // Auto-skip
     if (tickOpts.display && (tickOpts.autoSkip || tickOpts.source === 'auto')) {
-      this.ticks = autoSkip(this, this.ticks);
-      this._labelSizes = null;
+      const prev = this.ticks;
+      const ticks = this.ticks = autoSkip(this, prev);
+      if (ticks.length !== prev.length || samplingEnabled) {
+        this._labelSizes = null;
+      }
       this.afterAutoSkip();
     }
 

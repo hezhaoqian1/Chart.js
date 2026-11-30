@@ -126,19 +126,8 @@ export function _attachContext<
   subProxy?: ContextProxy<T, R>,
   descriptorDefaults?: DescriptorDefaults
 ) {
-  const cache: ContextCache<T, R> = {
-    _cacheable: false,
-    _proxy: proxy,
-    _context: context,
-    _subProxy: subProxy,
-    _stack: new Set(),
-    _descriptors: _descriptors(proxy, descriptorDefaults),
-    // The second proxy follows the new context and the override, so a scriptable option
-    // reads the options it is resolved with
-    setContext: (ctx: AnyObject) => _attachContext(proxy, ctx, subProxy && subProxy.setContext(ctx), descriptorDefaults),
-    override: (scope: AnyObject) => _attachContext(proxy.override(scope), context, subProxy && subProxy.override(scope), descriptorDefaults)
-  };
-  return new Proxy(cache, {
+  const desc = _descriptors(proxy, descriptorDefaults);
+  const handler: ProxyHandler<ContextCache<T, R>> = {
     /**
      * A trap for the delete operator.
      */
@@ -197,7 +186,23 @@ export function _attachContext<
       delete target[prop]; // remove from cache
       return true;
     }
-  }) as ContextProxy<T, R>;
+  };
+  const create = (ctx: AnyObject, sub?: ContextProxy<T, R>) => {
+    const cache: ContextCache<T, R> = {
+      _cacheable: false,
+      _proxy: proxy,
+      _context: ctx,
+      _subProxy: sub,
+      _stack: undefined,
+      _descriptors: desc,
+      // The second proxy follows the new context and the override, so a scriptable option
+      // reads the options it is resolved with
+      setContext: (next: AnyObject) => create(next, sub && sub.setContext(next)),
+      override: (scope: AnyObject) => _attachContext(proxy.override(scope), ctx, sub && sub.override(scope), descriptorDefaults)
+    };
+    return new Proxy(cache, handler) as ContextProxy<T, R>;
+  };
+  return create(context, subProxy);
 }
 
 /**
@@ -260,7 +265,8 @@ function _resolveScriptable(
   target: ContextCache,
   receiver: AnyObject
 ) {
-  const {_proxy, _context, _subProxy, _stack} = target;
+  const {_proxy, _context, _subProxy} = target;
+  const _stack = target._stack || (target._stack = new Set());
   if (_stack.has(prop)) {
     throw new Error('Recursion detected: ' + Array.from(_stack).join('->') + '->' + prop);
   }
