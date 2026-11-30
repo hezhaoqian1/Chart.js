@@ -1,4 +1,5 @@
 import DatasetController from '../core/core.datasetController.js';
+import {_fn} from '../core/core.fast.js';
 import {isFinite} from '../helpers/index.js';
 import {getLineMaxOverflow, updateLineDataset, updateLineElements} from './controller.line.shared.js';
 
@@ -97,7 +98,7 @@ export default class ScatterController extends DatasetController {
     for (let i = 0; i < data.length; ++i) {
       const opts = this.resolveDataElementOptions(i);
       max = Math.max(max, data[i].size(opts));
-      if (opts.$shared) {
+      if (opts.$shared && data[0].size === _fn[10]) {
         break;
       }
     }

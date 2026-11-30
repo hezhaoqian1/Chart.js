@@ -1,7 +1,7 @@
 import {_lookupByKey, _rlookupByKey} from '../helpers/helpers.collection.js';
 import {getRelativePosition} from '../helpers/helpers.dom.js';
 import {_angleBetween, getAngleFromPoint} from '../helpers/helpers.math.js';
-import {_isPointInArea, isFinite, isFunction} from '../helpers/index.js';
+import {_isPointInArea, isFinite} from '../helpers/index.js';
 import {_expand, _findDefined, _lookupAxis} from '../helpers/helpers.lookup.js';
 import type {LookupTable} from '../helpers/helpers.lookup.js';
 import animator from './core.animator.js';
@@ -28,7 +28,6 @@ type InteractionController = ChartMeta['controller'] & {
   _sharedOptions?: Record<string, number>;
   _cachedDataOpts?: Record<string, Record<string, number> | false>;
   dataElementType?: {id?: string};
-  options?: {barThickness?: unknown, skipNull?: boolean};
 };
 
 const abs = Math.abs;
@@ -73,31 +72,20 @@ function activePointRange(c: InteractionController, id: string | undefined, st?:
   return max;
 }
 
-const isNonUniformBar = (o: InteractionController['options']) => o && (o.barThickness === 'flex' || o.skipNull);
 const isDefaultPointHit = (el: InteractionElement) =>
-  el.inRange === _fn[4] && el.getRange === _fn[5] && el.inXRange === _fn[7] && el.inYRange === _fn[8];
+  el._pt && el.inRange === _fn[4] && el.getRange === _fn[5] && el.inXRange === _fn[7] && el.inYRange === _fn[8] && el.getProps === _fn[9];
 
 function getSharedRange(
   metaset: ChartMeta & {_st?: StyledMap | false},
-  el: InteractionElement,
-  axis: 'x' | 'y',
-  isXY: boolean
+  el: InteractionElement
 ): number {
   const c = metaset.controller as InteractionController;
   const shared = c._sharedOptions;
-  if (!shared) {
+  if (!shared || !isDefaultPointHit(el)) {
     return -1;
   }
   const type = c.dataElementType;
-  const id = type && type.id;
-  if (el._pt) {
-    return isDefaultPointHit(el) ? Math.max(pointRange(shared), activePointRange(c, id, metaset._st)) : -1;
-  }
-  if (isXY || id !== 'bar' || isNonUniformBar(c.options)) {
-    return -1;
-  }
-  const base = isFunction(el.getRange) ? el.getRange(axis) : 0;
-  return base > 0 ? base + 1e-6 : -1;
+  return Math.max(pointRange(shared), activePointRange(c, type && type.id, metaset._st));
 }
 
 /**
@@ -132,7 +120,7 @@ function binarySearch(
         };
       }
     } else if (!useFinalPosition && (axis === searchAxis || axis === 'xy')) {
-      const range = getSharedRange(metaset, data[0] as unknown as InteractionElement, searchAxis, axis === 'xy');
+      const range = getSharedRange(metaset, data[0] as unknown as InteractionElement);
       if (range >= 0) {
         const delta = reverse ? -range : range;
         return {
@@ -254,7 +242,7 @@ function searchNearestXY(
   const {index, data} = metaset;
   const iScale = getSortedScale(metaset, position);
   const first = data[0] as InteractionElement;
-  if (!iScale || !first._pt || first.getCenterPoint !== _fn[6]) {
+  if (!iScale || first.getCenterPoint !== _fn[6] || first.getProps !== _fn[9]) {
     evaluateRange(data as InteractionElement[], index, 0, data.length - 1, evaluate);
     return;
   }
