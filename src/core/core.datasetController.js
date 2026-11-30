@@ -222,7 +222,6 @@ function clearStacks(meta, items) {
   const subStack = stacks && iScale && stacks[getStackKey(iScale, vScale, meta)];
   if (subStack && !items && !controller._parsing) {
     Object.keys(subStack).forEach(k => clearItemStack(subStack[k], datasetIndex, subStack, k));
-    return;
   }
   (items || meta._parsed).forEach(p => {
     const s = p && p._stacks;

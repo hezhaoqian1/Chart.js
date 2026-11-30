@@ -254,4 +254,42 @@ describe('Audit Bug 7 (P2): DatasetController._dataCheck listener cleanup when r
     expect(meta._parsed.length).toBe(2);
     expect(meta.data.length).toBe(2);
   });
+
+  it('B7-7: should clear previous-axis stack entries when moving a parsing:false stacked dataset across axes', function() {
+    const chart = window.acquireChart({
+      type: 'line',
+      data: {
+        datasets: [
+          {label: 'D0', data: [{x: 0, y: 10}], yAxisID: 'y1'},
+          {label: 'D1', data: [{x: 0, y: 5}], yAxisID: 'y1'},
+          {label: 'D2', data: [{x: 0, y: 20}], yAxisID: 'y2'}
+        ]
+      },
+      options: {
+        parsing: false,
+        animation: false,
+        responsive: false,
+        scales: {
+          x: {type: 'linear'},
+          y1: {type: 'linear', stacked: true, beginAtZero: true, bounds: 'data'},
+          y2: {type: 'linear', stacked: true, beginAtZero: true, bounds: 'data'}
+        }
+      }
+    }, {canvas: {width: 300, height: 200}});
+
+    expect(chart._stacks['x.y1.line'][0][0]).toBe(10);
+    expect(chart.scales.y1.max).toBe(15);
+
+    chart.data.datasets[0].yAxisID = 'y2';
+    chart.data.datasets[0].data = [{x: 0, y: 30}];
+    chart.update();
+
+    expect(chart._stacks['x.y1.line'][0][0]).toBeUndefined();
+    expect(chart._stacks['x.y1.line'][0][1]).toBe(5);
+    expect(chart.scales.y1.max).toBe(5);
+    expect(chart.scales.y2.max).toBe(50);
+
+    const pts1 = chart.getDatasetMeta(1).data;
+    expect(pts1[0].y).toBeCloseTo(chart.scales.y1.getPixelForValue(5), 4);
+  });
 });
