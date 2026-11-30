@@ -5,8 +5,8 @@ import type {ChartMeta} from '../types/index.js';
 export type LookupTable = Record<string, number>[];
 
 export function _expand(data: LookupTable, key: string, idx: number, step: -1 | 1): number {
-  const end = step < 0 ? 0 : data.length - 1;
-  while (idx !== end && data[idx + step][key] === data[idx][key]) {
+  const value = data[idx][key];
+  while (data[idx + step] && data[idx + step][key] === value) {
     idx += step;
   }
   return idx;

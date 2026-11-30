@@ -108,23 +108,22 @@ function evaluateMetaset(
   let hi = data.length - 1;
   const iScale = getSortedScale(metaset, position);
   if (iScale) {
-    const table = data as unknown as LookupTable;
     const searchAxis = iScale.axis as 'x' | 'y';
     const value = position[searchAxis];
     const reverse = iScale._reversePixels;
 
     if (!intersect) {
       if (axis === searchAxis) {
-        const res = (reverse ? _rlookupByKey : _lookupByKey)(table, searchAxis, value);
-        lo = _expand(table, searchAxis, _findDefined(metaset, res.lo, -1), -1);
-        hi = _expand(table, searchAxis, _findDefined(metaset, res.hi, 1), 1);
+        const res = (reverse ? _rlookupByKey : _lookupByKey)(data as unknown as LookupTable, searchAxis, value);
+        lo = _expand(data as unknown as LookupTable, searchAxis, _findDefined(metaset, res.lo, -1), -1);
+        hi = _expand(data as unknown as LookupTable, searchAxis, _findDefined(metaset, res.hi, 1), 1);
       }
     } else if (!useFinalPosition && (axis === searchAxis || axis === 'xy')) {
       const range = getSharedRange(metaset, data[0]);
       if (range >= 0) {
         const delta = reverse ? -range : range;
-        lo = _lookupAxis(table, searchAxis, reverse, value - delta);
-        hi = _lookupAxis(table, searchAxis, reverse, value + delta, true);
+        lo = _lookupAxis(data as unknown as LookupTable, searchAxis, reverse, value - delta);
+        hi = _lookupAxis(data as unknown as LookupTable, searchAxis, reverse, value + delta, true);
       }
     }
   }

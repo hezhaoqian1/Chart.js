@@ -243,8 +243,6 @@ const isDirectUpdateMode = (mode) => mode === 'reset' || mode === 'none';
 export const _isDirect = (controller, mode) => isDirectUpdateMode(mode) || controller.chart._animationsDisabled;
 const cloneIfNotShared = (cached, shared) => shared ? cached : Object.assign({}, cached, {$shared: false});
 const canShareAnims = (c, m) => !!c._resolveAnimations(-1, 'default') && (m === 'default' || isDirectUpdateMode(m) || !!c._resolveAnimations(-1, m));
-const canUseStack = (canStack, meta) => canStack && !meta.hidden && meta._stacked;
-const canFastMinMax = (sorted, stack, isDefault) => !sorted && !stack && isDefault;
 const isSimpleKey = (k) => typeof k === 'string' && (/^[^.]*[^.\\]$/).test(k);
 const isLinearParse = (s) => s.parse === _fn[2];
 const parseVal = (s, lin, v, i) => lin && Number.isFinite(v) ? v : s.parse(v, i);
@@ -337,25 +335,6 @@ function getFastPoints(controller, styled, elements, start, end) {
   return indices && indices.sort((a, b) => a - b).map(i => elements[i]);
 }
 
-function getSortedBounds(meta, sorted, otherScale, otherMin, otherMax) {
-  const _parsed = meta._parsed;
-  const ilen = _parsed.length;
-  const axis = otherScale.axis;
-  if (sorted || !ilen || !meta._sorted || (meta._hu | meta._un) || otherScale !== meta.iScale
-    || !isFinite(_parsed[0][axis]) || !isFinite(_parsed[ilen - 1][axis])) {
-    return [0, ilen];
-  }
-  return [
-    otherMin > -Infinity ? _lookupByKey(_parsed, axis, otherMin).lo : 0,
-    otherMax < Infinity ? _lookupByKey(_parsed, axis, otherMax, true).hi + 1 : ilen
-  ];
-}
-
-function skipParsed(parsed, scaleAxis, otherAxis, otherMin, otherMax) {
-  const otherValue = parsed[otherAxis];
-  return !isFinite(parsed[scaleAxis]) || otherMin > otherValue || otherMax < otherValue;
-}
-
 function getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin, otherMax) {
   let min = Infinity;
   let max = -Infinity;
@@ -377,24 +356,6 @@ function getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin,
     }
   }
   return {min, max};
-}
-
-function getMinMaxSlow(ctrl, scale, _parsed, start, end, sorted, stack, scaleAxis, otherAxis, otherMin, otherMax) {
-  const range = {min: Infinity, max: -Infinity};
-  for (let dir = 0; dir <= (sorted ? 1 : 0); ++dir) {
-    const step = dir ? -1 : 1;
-    const to = dir ? -1 : end;
-    for (let i = dir ? end - 1 : start; i * step < to * step; i += step) {
-      const parsed = _parsed[i];
-      if (!skipParsed(parsed, scaleAxis, otherAxis, otherMin, otherMax)) {
-        ctrl.updateRangeFromParsed(range, scale, parsed, stack);
-        if (sorted) {
-          break;
-        }
-      }
-    }
-  }
-  return range;
 }
 
 function hasZoomBounds(meta) {
@@ -814,17 +775,52 @@ export default class DatasetController {
     const _parsed = meta._parsed;
     const sorted = meta._sorted && scale === meta.iScale;
     const otherScale = this._getOtherScale(scale);
-    const stack = canUseStack(canStack, meta);
+    const stack = canStack && !meta.hidden && meta._stacked;
     const {min: otherMin, max: otherMax} = getUserBounds(otherScale);
     const scaleAxis = scale.axis;
     const otherAxis = otherScale.axis;
-    const [start, end] = getSortedBounds(meta, sorted, otherScale, otherMin, otherMax);
+    let start = 0;
+    let end = _parsed.length;
+    if (otherMin > -Infinity || otherMax < Infinity) {
+      const slice = () => {
+        if (sorted || !end || !meta._sorted || (meta._hu | meta._un) || otherScale !== meta.iScale
+          || !isFinite(_parsed[0][otherAxis]) || !isFinite(_parsed[end - 1][otherAxis])) {
+          return;
+        }
+        if (otherMin > -Infinity) {
+          start = _lookupByKey(_parsed, otherAxis, otherMin).lo;
+        }
+        if (otherMax < Infinity) {
+          end = _lookupByKey(_parsed, otherAxis, otherMax, true).hi + 1;
+        }
+      };
+      slice();
+    }
 
-    if (canFastMinMax(sorted, stack, this.updateRangeFromParsed === DatasetController.prototype.updateRangeFromParsed)) {
+    if (!sorted && !stack && this.updateRangeFromParsed === DatasetController.prototype.updateRangeFromParsed) {
       return getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin, otherMax);
     }
 
-    return getMinMaxSlow(this, scale, _parsed, start, end, sorted, stack, scaleAxis, otherAxis, otherMin, otherMax);
+    const range = {min: Infinity, max: -Infinity};
+    const scan = (dir) => {
+      const step = dir ? -1 : 1;
+      const to = dir ? -1 : end;
+      for (let i = dir ? end - 1 : start; i * step < to * step; i += step) {
+        const parsed = _parsed[i];
+        const other = parsed[otherAxis];
+        if (isFinite(parsed[scaleAxis]) && !(otherMin > other || otherMax < other)) {
+          this.updateRangeFromParsed(range, scale, parsed, stack);
+          if (sorted) {
+            return;
+          }
+        }
+      }
+    };
+    scan(0);
+    if (sorted) {
+      scan(1);
+    }
+    return range;
   }
 
   getAllParsedValues(scale) {

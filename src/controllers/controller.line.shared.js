@@ -16,30 +16,6 @@ function getPixel(scale, fast, val, index) {
   return _int16Range(scale._startPixel + (scale._reversePixels ? 1 - d : d) * scale._length);
 }
 
-function updateOutside(ctrl, points, s, e, skip, shared) {
-  let cancelled = false;
-  for (let i = 0, len = points.length; i < len; ++i) {
-    if (i === s && (i = e) >= len) {
-      break;
-    }
-    const pt = points[i];
-    if (skip) {
-      pt.skip = true;
-    }
-    if (shared && pt.options !== shared) {
-      const anims = pt.options && pt.options.$animations;
-      if (anims) {
-        _pruneAnims(null, anims);
-        cancelled = true;
-      }
-      pt.options = shared;
-    }
-  }
-  if (cancelled) {
-    _pruneAnims(ctrl.chart);
-  }
-}
-
 const isDirectXY = (direct, iAxis, vAxis) => direct && iAxis === 'x' && vAxis === 'y';
 
 function getPrevParsed(ctrl, parsedArr, checkGap, s) {
@@ -158,8 +134,31 @@ export function updateLineElements(ctrl, points, start, count, mode, skipOut) {
   const direct = _isDirect(ctrl, mode);
   const skip = skipOut && direct && !meta._ins;
   const shared = meta._fs && sharedOptions;
-  if (skip || shared) {
-    updateOutside(ctrl, points, s, e, skip, shared);
+  if (e - s !== pointsCount && (skip || shared)) {
+    const clearOutside = () => {
+      let cancelled = false;
+      for (let i = 0; i < pointsCount; ++i) {
+        if (i === s && (i = e) >= pointsCount) {
+          break;
+        }
+        const pt = points[i];
+        if (skip) {
+          pt.skip = true;
+        }
+        if (shared && pt.options !== shared) {
+          const anims = pt.options && pt.options.$animations;
+          if (anims) {
+            _pruneAnims(null, anims);
+            cancelled = true;
+          }
+          pt.options = shared;
+        }
+      }
+      if (cancelled) {
+        _pruneAnims(ctrl.chart);
+      }
+    };
+    clearOutside();
   }
   if (s < e) {
     // @ts-ignore
