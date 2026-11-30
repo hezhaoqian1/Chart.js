@@ -1077,6 +1077,9 @@ export default class DatasetController {
       cancelSharedAnims(this, previouslySharedOptions);
       meta._st = meta._ns = false;
     } else if (newlyShared) {
+      if (!reset && _isDirect(this, mode)) {
+        meta._st = undefined;
+      }
       meta._ns = reset && meta._st === false;
     }
     meta._fs = newlyShared && !reset;

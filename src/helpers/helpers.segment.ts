@@ -367,7 +367,7 @@ function dashChanged(a: unknown, b: unknown) {
     return true;
   }
   for (let i = 0; i < a.length; ++i) {
-    if (a[i] !== b[i]) {
+    if (a[i] !== b[i] && !Object.is(a[i], b[i])) {
       return true;
     }
   }
