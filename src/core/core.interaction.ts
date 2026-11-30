@@ -26,8 +26,6 @@ type AxisScale = ChartMeta['iScale'] & {_reversePixels?: boolean, _log?: boolean
 
 type InteractionController = ChartMeta['controller'] & {
   _sharedOptions?: Record<string, number>;
-  _cachedDataOpts?: Record<string, Record<string, number> | false>;
-  dataElementType?: {id?: string};
 };
 
 const abs = Math.abs;
@@ -50,28 +48,27 @@ function getSortedScale(metaset: SortedMeta, position: Point): AxisScale | null 
 type StyledMap = Map<{options?: Record<string, number>}, number>;
 
 function pointRange(o: Record<string, number> | undefined): number {
-  return o ? Math.max(abs(o.radius || 0), abs(o.hoverRadius || 0)) + abs(o.hitRadius || 0) : 0;
+  return o ? abs(o.radius || 0) + abs(o.hitRadius || 0) : 0;
 }
 
 const isDefaultPointHit = (el: InteractionElement, shared: unknown, st: StyledMap | false | undefined) =>
-  !!shared && st !== false && el.inRange === _fn[4] && el.inXRange === _fn[6] && el.inYRange === _fn[7] && el.getProps === _fn[8];
+  !!shared && !!el._pt && st !== false && el.inRange === _fn[4] && el.inXRange === _fn[6] && el.inYRange === _fn[7] && el.getProps === _fn[8];
 
 function getSharedRange(
   metaset: ChartMeta & {_st?: StyledMap | false},
-  el: InteractionElement
+  axis: string,
+  iScale: AxisScale | null,
+  intersect?: boolean,
+  useFinalPosition?: boolean
 ): number {
-  const c = metaset.controller as InteractionController;
-  const shared = c._sharedOptions;
+  const el = metaset.data[0] as InteractionElement | undefined;
+  const shared = (metaset.controller as InteractionController)._sharedOptions;
   const st = metaset._st;
-  if (!isDefaultPointHit(el, shared, st)) {
+  if (!el || !intersect || useFinalPosition || (axis !== 'xy' && (!iScale || axis !== iScale.axis))
+    || !isDefaultPointHit(el, shared, st)) {
     return -1;
   }
-  const id = c.dataElementType && c.dataElementType.id;
-  const active = id ? c._cachedDataOpts && c._cachedDataOpts[id + '-active'] : false;
-  if (active === false || (!active && st && st.size)) {
-    return -1;
-  }
-  let max = Math.max(pointRange(shared), pointRange(active));
+  let max = pointRange(shared);
   if (st) {
     st.forEach((_, item) => {
       max = Math.max(max, pointRange(item.options));
@@ -85,11 +82,19 @@ function evaluateRange(
   datasetIndex: number,
   lo: number,
   hi: number,
-  handler: (element: Element & VisualElement, datasetIndex: number, index: number) => void
+  handler: (element: Element & VisualElement, datasetIndex: number, index: number) => void,
+  position?: Point,
+  range?: number
 ): void {
+  if (range === 0) {
+    return;
+  }
+  const filter = range > 0;
+  const mx = filter ? position.x : 0;
+  const my = filter ? position.y : 0;
   for (let j = lo; j <= hi; ++j) {
     const element = data[j];
-    if (!element.skip) {
+    if (!element.skip && (!filter || (abs(my - element.y) < range && abs(mx - element.x) < range))) {
       handler(element, datasetIndex, j);
     }
   }
@@ -107,27 +112,23 @@ function evaluateMetaset(
   let lo = 0;
   let hi = data.length - 1;
   const iScale = getSortedScale(metaset, position);
+  const range = getSharedRange(metaset, axis, iScale, intersect, useFinalPosition);
   if (iScale) {
     const searchAxis = iScale.axis as 'x' | 'y';
     const value = position[searchAxis];
     const reverse = iScale._reversePixels;
 
-    if (!intersect) {
-      if (axis === searchAxis) {
-        const res = (reverse ? _rlookupByKey : _lookupByKey)(data as unknown as LookupTable, searchAxis, value);
-        lo = _expand(data as unknown as LookupTable, searchAxis, _findDefined(metaset, res.lo, -1), -1);
-        hi = _expand(data as unknown as LookupTable, searchAxis, _findDefined(metaset, res.hi, 1), 1);
-      }
-    } else if (!useFinalPosition && (axis === searchAxis || axis === 'xy')) {
-      const range = getSharedRange(metaset, data[0]);
-      if (range >= 0) {
-        const delta = reverse ? -range : range;
-        lo = _lookupAxis(data as unknown as LookupTable, searchAxis, reverse, value - delta);
-        hi = _lookupAxis(data as unknown as LookupTable, searchAxis, reverse, value + delta, true);
-      }
+    if (!intersect && axis === searchAxis) {
+      const res = (reverse ? _rlookupByKey : _lookupByKey)(data as unknown as LookupTable, searchAxis, value);
+      lo = _expand(data as unknown as LookupTable, searchAxis, _findDefined(metaset, res.lo, -1), -1);
+      hi = _expand(data as unknown as LookupTable, searchAxis, _findDefined(metaset, res.hi, 1), 1);
+    } else if (range >= 0) {
+      const delta = reverse ? -range : range;
+      lo = _lookupAxis(data as unknown as LookupTable, searchAxis, reverse, value - delta);
+      hi = _lookupAxis(data as unknown as LookupTable, searchAxis, reverse, value + delta, true);
     }
   }
-  evaluateRange(data, metaset.index, lo, hi, handler);
+  evaluateRange(data, metaset.index, lo, hi, handler, position, axis === 'xy' ? range : -1);
 }
 
 /**

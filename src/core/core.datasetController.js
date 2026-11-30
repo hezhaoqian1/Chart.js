@@ -1004,8 +1004,6 @@ export default class DatasetController {
       // when interacting.
       cache[cacheKey] = Object.freeze(values);
       return cloneIfNotShared(values, sharing);
-    } else if (active) {
-      cache[cacheKey] = false;
     }
 
     return values;
