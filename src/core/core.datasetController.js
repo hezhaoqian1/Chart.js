@@ -246,7 +246,8 @@ function isSortedItem(meta, cur, prev, iAxis) {
 const isDirectUpdateMode = (mode) => mode === 'reset' || mode === 'none';
 /** @return {boolean} */
 export const _isDirect = (controller, mode) => isDirectUpdateMode(mode) || controller.chart._animationsDisabled;
-const cloneIfNotShared = (cached, shared) => shared ? cached : Object.assign({}, cached);
+const cloneIfNotShared = (cached, shared) => shared ? cached : Object.assign({}, cached, {$shared: false});
+const canShareAnims = (c, m) => !!c._resolveAnimations(-1, 'default') && (m === 'default' || isDirectUpdateMode(m) || !!c._resolveAnimations(-1, m));
 const canUseStack = (canStack, meta) => canStack && !meta.hidden && meta._stacked;
 const canFastMinMax = (sorted, stack, isDefault) => !sorted && !stack && isDefault;
 const isSimpleKey = (k) => typeof k === 'string' && (/^[^.]*[^.\\]$/).test(k);
@@ -989,7 +990,7 @@ export default class DatasetController {
     const cache = this._cachedDataOpts;
     const cacheKey = elementType + '-' + mode;
     const cached = cache[cacheKey];
-    const sharing = this.enableOptionSharing && defined(index) && !!this._resolveAnimations(false, isDirectUpdateMode(mode) ? 'default' : mode);
+    const sharing = this.enableOptionSharing && defined(index) && canShareAnims(this, mode);
     if (cached) {
       return cloneIfNotShared(cached, sharing);
     }
@@ -1006,12 +1007,11 @@ export default class DatasetController {
     if (values.$shared) {
       // `$shared` indicates this set of options can be shared between multiple elements.
       // Sharing is used to reduce number of properties to change during animation.
-      values.$shared = sharing;
-
       // We cache options by `mode`, which can be 'active' for example. This enables us
       // to have the 'active' element options and 'default' options to switch between
       // when interacting.
-      cache[cacheKey] = Object.freeze(cloneIfNotShared(values, sharing));
+      cache[cacheKey] = Object.freeze(values);
+      return cloneIfNotShared(values, sharing);
     } else if (active) {
       cache[cacheKey] = false;
     }
@@ -1028,7 +1028,7 @@ export default class DatasetController {
     const cache = this._cachedDataOpts;
     const cacheKey = `animation-${transition}`;
     const cached = cache[cacheKey];
-    const check = index === false;
+    const check = index === -1;
     if (cached || (check && cached === false)) {
       return cached;
     }
