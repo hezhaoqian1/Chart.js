@@ -153,12 +153,54 @@ export interface DrawPointOptions {
   borderWidth: number;
 }
 
+function drawCross(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  rad: number,
+  radius: number,
+  width: number,
+  rect?: boolean
+) {
+  const cos = Math.cos(rad);
+  const sin = Math.sin(rad);
+  const xOffset = cos * radius;
+  const yOffset = sin * radius;
+  const xOffsetW = cos * width;
+  const yOffsetW = sin * width;
+  ctx.moveTo(x - xOffsetW, y - yOffset);
+  if (rect) {
+    ctx.lineTo(x + yOffsetW, y - xOffset);
+    ctx.lineTo(x + xOffsetW, y + yOffset);
+    ctx.lineTo(x - yOffsetW, y + xOffset);
+    ctx.closePath();
+  } else {
+    ctx.lineTo(x + xOffsetW, y + yOffset);
+    ctx.moveTo(x + yOffsetW, y - xOffset);
+    ctx.lineTo(x - yOffsetW, y + xOffset);
+  }
+}
+
 export function drawPoint(
   ctx: CanvasRenderingContext2D,
   options: DrawPointOptions,
   x: number,
   y: number
 ) {
+  const style = options.pointStyle;
+  if (style === 'circle' || style === undefined) {
+    const radius = options.radius;
+    if (radius > 0) {
+      ctx.beginPath();
+      ctx.arc(x, y, radius, 0, TAU);
+      ctx.closePath();
+      ctx.fill();
+      if (options.borderWidth > 0) {
+        ctx.stroke();
+      }
+    }
+    return;
+  }
   // eslint-disable-next-line @typescript-eslint/no-use-before-define
   drawPointLegend(ctx, options, x, y, null);
 }
@@ -171,7 +213,7 @@ export function drawPointLegend(
   y: number,
   w: number
 ) {
-  let type: string, xOffset: number, yOffset: number, size: number, cornerRadius: number, width: number, xOffsetW: number, yOffsetW: number;
+  let type: string, xOffset: number, yOffset: number, size: number, cornerRadius: number, xOffsetW: number, yOffsetW: number;
   const style = options.pointStyle;
   const rotation = options.rotation;
   const radius = options.radius;
@@ -189,24 +231,25 @@ export function drawPointLegend(
     }
   }
 
-  if (isNaN(radius) || radius <= 0) {
+  if (!(radius > 0)) {
     return;
   }
 
   ctx.beginPath();
 
+  const width = w ? w / 2 : radius;
+
   switch (style) {
   // Default includes circle
     default:
       if (w) {
-        ctx.ellipse(x, y, w / 2, radius, 0, 0, TAU);
+        ctx.ellipse(x, y, width, radius, 0, 0, TAU);
       } else {
         ctx.arc(x, y, radius, 0, TAU);
       }
       ctx.closePath();
       break;
     case 'triangle':
-      width = w ? w / 2 : radius;
       ctx.moveTo(x + Math.sin(rad) * width, y - Math.cos(rad) * radius);
       rad += TWO_THIRDS_PI;
       ctx.lineTo(x + Math.sin(rad) * width, y - Math.cos(rad) * radius);
@@ -224,10 +267,12 @@ export function drawPointLegend(
     // https://github.com/chartjs/Chart.js/issues/5858
       cornerRadius = radius * 0.516;
       size = radius - cornerRadius;
-      xOffset = Math.cos(rad + QUARTER_PI) * size;
-      xOffsetW = Math.cos(rad + QUARTER_PI) * (w ? w / 2 - cornerRadius : size);
-      yOffset = Math.sin(rad + QUARTER_PI) * size;
-      yOffsetW = Math.sin(rad + QUARTER_PI) * (w ? w / 2 - cornerRadius : size);
+      xOffset = Math.cos(rad + QUARTER_PI);
+      yOffset = Math.sin(rad + QUARTER_PI);
+      xOffsetW = xOffset * (width - cornerRadius);
+      yOffsetW = yOffset * (width - cornerRadius);
+      xOffset *= size;
+      yOffset *= size;
       ctx.arc(x - xOffsetW, y - yOffset, cornerRadius, rad - PI, rad - HALF_PI);
       ctx.arc(x + yOffsetW, y - xOffset, cornerRadius, rad - HALF_PI, rad);
       ctx.arc(x + xOffsetW, y + yOffset, cornerRadius, rad, rad + HALF_PI);
@@ -235,68 +280,36 @@ export function drawPointLegend(
       ctx.closePath();
       break;
     case 'rect':
-    case 'rectRot':
-      if (style === 'rect') {
-        if (!rotation) {
-          size = Math.SQRT1_2 * radius;
-          width = w ? w / 2 : size;
-          ctx.rect(x - width, y - size, 2 * width, 2 * size);
-          break;
-        }
-        rad += QUARTER_PI;
+      if (!rotation) {
+        size = Math.SQRT1_2 * radius;
+        xOffset = w ? width : size;
+        ctx.rect(x - xOffset, y - size, 2 * xOffset, 2 * size);
+        break;
       }
-      xOffsetW = Math.cos(rad) * (w ? w / 2 : radius);
-      xOffset = Math.cos(rad) * radius;
-      yOffset = Math.sin(rad) * radius;
-      yOffsetW = Math.sin(rad) * (w ? w / 2 : radius);
-      ctx.moveTo(x - xOffsetW, y - yOffset);
-      ctx.lineTo(x + yOffsetW, y - xOffset);
-      ctx.lineTo(x + xOffsetW, y + yOffset);
-      ctx.lineTo(x - yOffsetW, y + xOffset);
-      ctx.closePath();
+      drawCross(ctx, x, y, rad + QUARTER_PI, radius, width, true);
+      break;
+    case 'rectRot':
+      drawCross(ctx, x, y, rad, radius, width, true);
+      break;
+    case 'cross':
+      drawCross(ctx, x, y, rad, radius, width);
       break;
     case 'crossRot':
-    case 'cross':
-      if (style === 'crossRot') {
-        rad += QUARTER_PI;
-      }
-      xOffsetW = Math.cos(rad) * (w ? w / 2 : radius);
-      xOffset = Math.cos(rad) * radius;
-      yOffset = Math.sin(rad) * radius;
-      yOffsetW = Math.sin(rad) * (w ? w / 2 : radius);
-      ctx.moveTo(x - xOffsetW, y - yOffset);
-      ctx.lineTo(x + xOffsetW, y + yOffset);
-      ctx.moveTo(x + yOffsetW, y - xOffset);
-      ctx.lineTo(x - yOffsetW, y + xOffset);
+      drawCross(ctx, x, y, rad + QUARTER_PI, radius, width);
       break;
     case 'star':
-      xOffsetW = Math.cos(rad) * (w ? w / 2 : radius);
-      xOffset = Math.cos(rad) * radius;
-      yOffset = Math.sin(rad) * radius;
-      yOffsetW = Math.sin(rad) * (w ? w / 2 : radius);
-      ctx.moveTo(x - xOffsetW, y - yOffset);
-      ctx.lineTo(x + xOffsetW, y + yOffset);
-      ctx.moveTo(x + yOffsetW, y - xOffset);
-      ctx.lineTo(x - yOffsetW, y + xOffset);
-      rad += QUARTER_PI;
-      xOffsetW = Math.cos(rad) * (w ? w / 2 : radius);
-      xOffset = Math.cos(rad) * radius;
-      yOffset = Math.sin(rad) * radius;
-      yOffsetW = Math.sin(rad) * (w ? w / 2 : radius);
-      ctx.moveTo(x - xOffsetW, y - yOffset);
-      ctx.lineTo(x + xOffsetW, y + yOffset);
-      ctx.moveTo(x + yOffsetW, y - xOffset);
-      ctx.lineTo(x - yOffsetW, y + xOffset);
+      drawCross(ctx, x, y, rad, radius, width);
+      drawCross(ctx, x, y, rad + QUARTER_PI, radius, width);
       break;
     case 'line':
-      xOffset = w ? w / 2 : Math.cos(rad) * radius;
+      xOffset = w ? width : Math.cos(rad) * radius;
       yOffset = Math.sin(rad) * radius;
       ctx.moveTo(x - xOffset, y - yOffset);
       ctx.lineTo(x + xOffset, y + yOffset);
       break;
     case 'dash':
       ctx.moveTo(x, y);
-      ctx.lineTo(x + Math.cos(rad) * (w ? w / 2 : radius), y + Math.sin(rad) * radius);
+      ctx.lineTo(x + Math.cos(rad) * width, y + Math.sin(rad) * radius);
       break;
     case false:
       ctx.closePath();
