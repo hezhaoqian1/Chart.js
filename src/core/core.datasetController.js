@@ -345,6 +345,16 @@ function initElements(controller, start, count) {
   }
 }
 
+function drawDatasetElement(meta, ctx, area, start, count) {
+  const dataset = meta.dataset;
+  if (dataset) {
+    if (dataset.updateControlPoints) {
+      dataset.updateControlPoints(area, meta.iScale && meta.iScale.axis);
+    }
+    dataset.draw(ctx, area, start, count);
+  }
+}
+
 export default class DatasetController {
 
   /**
@@ -852,9 +862,7 @@ export default class DatasetController {
     const drawActiveElementsOnTop = this.options.drawActiveElementsOnTop;
     let i;
 
-    if (meta.dataset) {
-      meta.dataset.draw(ctx, area, start, count);
-    }
+    drawDatasetElement(meta, ctx, area, start, count);
 
     const fast = getFastPoints(this, meta._st, elements, start, start + count);
     if (fast) {

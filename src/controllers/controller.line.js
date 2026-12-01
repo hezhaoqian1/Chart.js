@@ -50,10 +50,4 @@ export default class LineController extends DatasetController {
   getMaxOverflow() {
     return getLineMaxOverflow(this);
   }
-
-  draw() {
-    const meta = this._cachedMeta;
-    meta.dataset.updateControlPoints(this.chart.chartArea, meta.iScale.axis);
-    super.draw();
-  }
 }
