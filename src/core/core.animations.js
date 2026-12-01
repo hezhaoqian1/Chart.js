@@ -49,15 +49,21 @@ export default class Animations {
     }
 
     const animations = this._createAnimations(options, newOptions);
-    if (newOptions.$shared) {
+    const pending = newOptions.$shared && awaitAll(options.$animations, newOptions);
+    options.$p = pending;
+    if (pending) {
       // Going to shared options:
       // After all animations are done, assign the shared options object to the element
       // So any new updates to the shared options are observed
-      awaitAll(target.options.$animations, newOptions).then(() => {
-        target.options = newOptions;
+      pending.then(() => {
+        if (target.options === options && options.$p === pending) {
+          target.options = newOptions;
+        }
       }, () => {
         // rejected, noop
       });
+    } else if (newOptions.$shared) {
+      target.options = newOptions;
     }
 
     return animations;
@@ -189,7 +195,7 @@ function awaitAll(animations, properties) {
     }
   }
   // @ts-ignore
-  return Promise.all(running);
+  return running.length ? Promise.all(running) : undefined;
 }
 
 function resolveTargetOptions(target, newOptions) {
