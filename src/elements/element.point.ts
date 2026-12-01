@@ -18,42 +18,6 @@ function inRange(el: PointElement, pos: number, axis: 'x' | 'y', useFinalPositio
   return !!options && Math.abs(pos - getXY(el, useFinalPosition)[axis]) < options.radius + options.hitRadius;
 }
 
-type DrawPointEl = PointElement & {hidden?: boolean};
-
-function drawPt(ctx: CanvasRenderingContext2D, opts: PointOptions & PointHoverOptions, el: PointElement, area: ChartArea, halfSize?: number, styled?: boolean) {
-  if (el.skip || opts.radius < 0.1 || !_isPointInArea(el, area, halfSize === undefined ? el.size(opts) / 2 : halfSize)) {
-    return styled;
-  }
-  if (!styled) {
-    ctx.strokeStyle = opts.borderColor;
-    ctx.lineWidth = opts.borderWidth;
-    ctx.fillStyle = opts.backgroundColor;
-  }
-  drawPoint(ctx, opts, el.x, el.y);
-  return true;
-}
-
-function drawPoints(ctx: CanvasRenderingContext2D, area: ChartArea, elements: DrawPointEl[], start: number, end: number, opts: PointOptions & PointHoverOptions, active: PointElement[], onTop?: boolean) {
-  const origSize = _fn[9] as (o?: Partial<PointOptions & PointHoverOptions>) => number;
-  const halfSize = origSize(opts) / 2;
-  let styled: boolean | undefined;
-  for (let i = start; i < end; ++i) {
-    const el = elements[i];
-    if (el.hidden) {
-      continue;
-    }
-    if (el.active && onTop) {
-      active.push(el);
-    } else if (el.options !== opts || el.draw !== _fn[3] || el.size !== origSize) {
-      el.draw(ctx, area);
-      styled = false;
-    } else {
-      styled = drawPt(ctx, opts, el, area, halfSize, styled);
-    }
-  }
-  return [];
-}
-
 export type PointProps = Point
 
 export default class PointElement extends Element<PointProps, PointOptions & PointHoverOptions> {
@@ -128,7 +92,16 @@ export default class PointElement extends Element<PointProps, PointOptions & Poi
   }
 
   draw(ctx: CanvasRenderingContext2D, area: ChartArea) {
-    drawPt(ctx, this.options, this, area);
+    const options = this.options;
+
+    if (this.skip || options.radius < 0.1 || !_isPointInArea(this, area, this.size(options) / 2)) {
+      return;
+    }
+
+    ctx.strokeStyle = options.borderColor;
+    ctx.lineWidth = options.borderWidth;
+    ctx.fillStyle = options.backgroundColor;
+    drawPoint(ctx, options, this.x, this.y);
   }
 
   getRange() {
@@ -138,7 +111,7 @@ export default class PointElement extends Element<PointProps, PointOptions & Poi
   }
 }
 
-let origPt: unknown[] | 0 = /* #__PURE__ */ ((p = PointElement.prototype) => [p.draw, p.inRange, p.getCenterPoint, p.inXRange, p.inYRange, p.getProps, p.size, drawPoints])();
+let origPt: unknown[] | 0 = /* #__PURE__ */ ((p = PointElement.prototype) => [p.draw, p.inRange, p.getCenterPoint, p.inXRange, p.inYRange, p.getProps, p.size])();
 
 function markDraw() {
   if (origPt) {
