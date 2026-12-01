@@ -4,17 +4,15 @@ import {isNullOrUndef} from '../helpers/index.js';
 import {_int16Range, _limitValue, isNumber} from '../helpers/helpers.math.js';
 import {_getStartAndCountOfVisiblePoints, _scaleRangesChanged} from '../helpers/helpers.extras.js';
 
-function fastInvRange(scale) {
-  const inv = scale.getPixelForValue === _fn[0] && scale.getPixelForDecimal === _fn[1] && !scale._alignToPixels
-    ? 1 / scale._valueRange : 0;
-  return isFinite(inv) ? inv : 0;
+function isFastLinear(scale) {
+  return scale.getPixelForValue === _fn[0] && scale.getPixelForDecimal === _fn[1] && !scale._alignToPixels;
 }
 
-function getPixel(scale, inv, val, index) {
-  if (!inv) {
+function getPixel(scale, fast, val, index) {
+  if (!fast) {
     return scale.getPixelForValue(val, index);
   }
-  const d = val === null ? NaN : (val - scale._startValue) * inv;
+  const d = val === null ? NaN : (val - scale._startValue) / scale._valueRange;
   return _int16Range(scale._startPixel + (scale._reversePixels ? 1 - d : d) * scale._length);
 }
 
@@ -24,7 +22,7 @@ function getPrevParsed(ctrl, parsedArr, checkGap, s) {
   return checkGap && s > 0 && (parsedArr ? parsedArr[s - 1] : ctrl.getParsed(s - 1));
 }
 
-function setXYSkip(properties, xy, iAxis, vAxis, iPixel, vPixel, nullData, stop) {
+function setXYSkip(properties, xy, iAxis, vAxis, iPixel, vPixel, nullData) {
   if (xy) {
     if (properties.x !== iPixel) {
       properties.x = iPixel;
@@ -36,13 +34,7 @@ function setXYSkip(properties, xy, iAxis, vAxis, iPixel, vPixel, nullData, stop)
     properties[iAxis] = iPixel;
     properties[vAxis] = vPixel;
   }
-  const skip = isNaN(iPixel) || isNaN(vPixel) || nullData;
-  if (properties.skip !== skip) {
-    properties.skip = skip;
-  }
-  if (properties.stop !== stop) {
-    properties.stop = stop;
-  }
+  properties.skip = isNaN(iPixel) || isNaN(vPixel) || nullData;
 }
 
 function finishPoint(ctrl, properties, point, parsed, i, mode, segment, _dataset, includeOptions, sharedOptions) {
@@ -69,8 +61,8 @@ function updatePoints(ctrl, meta, points, s, e, mode, direct, parsedArr, sharedO
   const {spanGaps, segment} = ctrl.options;
   const checkGap = isNumber(spanGaps);
   const reset = mode === 'reset';
-  const iInv = fastInvRange(iScale);
-  const vInv = fastInvRange(vScale);
+  const iFast = isFastLinear(iScale);
+  const vFast = isFastLinear(vScale);
   const xy = isDirectXY(direct, iAxis, vAxis);
   let prevParsed = getPrevParsed(ctrl, parsedArr, checkGap, s);
   let basePixel;
@@ -80,12 +72,12 @@ function updatePoints(ctrl, meta, points, s, e, mode, direct, parsedArr, sharedO
     const properties = direct ? point : {};
     const parsed = parsedArr ? parsedArr[i] : ctrl.getParsed(i);
     const nullData = isNullOrUndef(parsed[vAxis]);
-    const iPixel = getPixel(iScale, iInv, parsed[iAxis], i);
+    const iPixel = getPixel(iScale, iFast, parsed[iAxis], i);
     const vPixel = reset || nullData
       ? (basePixel === undefined ? (basePixel = vScale.getBasePixel()) : basePixel)
-      : getPixel(vScale, vInv, _stacked ? ctrl.applyStack(vScale, parsed, _stacked) : parsed[vAxis], i);
-    setXYSkip(properties, xy, iAxis, vAxis, iPixel, vPixel, nullData,
-      checkGap && i > 0 && Math.abs(parsed[iAxis] - prevParsed[iAxis]) > spanGaps);
+      : getPixel(vScale, vFast, _stacked ? ctrl.applyStack(vScale, parsed, _stacked) : parsed[vAxis], i);
+    setXYSkip(properties, xy, iAxis, vAxis, iPixel, vPixel, nullData);
+    properties.stop = checkGap && i > 0 && Math.abs(parsed[iAxis] - prevParsed[iAxis]) > spanGaps;
     finishPoint(ctrl, properties, point, parsed, i, mode, segment, _dataset, includeOptions, sharedOptions);
     prevParsed = parsed;
   }

@@ -121,8 +121,8 @@ function fastPathSegment(ctx, line, segment, params) {
   const {move = true, reverse} = params || {};
   // The x/y accumulators are plain locals, not captured by closures: a double
   // in a closure's context is boxed, which would allocate on every point.
-  let i, point, sumX, countX, prevX, minY, maxY, lastY;
-  sumX = countX = minY = maxY = lastY = 0;
+  let i, point, avgX, countX, prevX, minY, maxY, lastY;
+  avgX = countX = minY = maxY = lastY = 0;
   prevX = NaN;
 
   if (move) {
@@ -149,30 +149,29 @@ function fastPathSegment(ctx, line, segment, params) {
       } else if (y > maxY) {
         maxY = y;
       }
-      sumX += x;
-      ++countX;
+      // For first point in group, countX is `0`, so average will be `x` / 1.
+      avgX = (countX * avgX + x) / ++countX;
     } else {
-      drawGroup(ctx, sumX, countX, minY, maxY, lastY);
+      drawGroup(ctx, avgX, minY, maxY, lastY);
       // Draw line to next x-position, using the first (or only)
       // y-value in that group
       ctx.lineTo(x, y);
 
       prevX = truncX;
-      sumX = countX = 0;
+      countX = 0;
       minY = maxY = y;
     }
     // Keep track of the last y-value in group
     lastY = y;
   }
-  drawGroup(ctx, sumX, countX, minY, maxY, lastY);
+  drawGroup(ctx, avgX, minY, maxY, lastY);
 }
 
 /**
  * Draws the vertical extent of a group of points that share a truncated x-coordinate
  */
-function drawGroup(ctx, sumX, countX, minY, maxY, lastY) {
+function drawGroup(ctx, avgX, minY, maxY, lastY) {
   if (minY !== maxY) {
-    const avgX = sumX / countX;
     // Draw line to maxY and minY, using the average x-coordinate
     ctx.lineTo(avgX, maxY);
     ctx.lineTo(avgX, minY);
@@ -312,7 +311,8 @@ export default class LineElement extends Element {
 
   set points(points) {
     this._points = points;
-    this._segments = this._path = undefined;
+    delete this._segments;
+    delete this._path;
     this._pointsUpdated = false;
   }
 

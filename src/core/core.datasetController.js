@@ -666,16 +666,15 @@ export default class DatasetController {
 	 */
   parseArrayData(meta, data, start, count) {
     const {xScale, yScale} = meta;
-    const xLin = isLinearParse(xScale);
-    const yLin = isLinearParse(yScale);
     const parsed = new Array(count);
+    let i, ilen, index, item;
 
-    for (let i = 0; i < count; ++i) {
-      const index = i + start;
-      const item = data[index];
+    for (i = 0, ilen = count; i < ilen; ++i) {
+      index = i + start;
+      item = data[index];
       parsed[i] = {
-        x: parseVal(xScale, xLin, item[0], index),
-        y: parseVal(yScale, yLin, item[1], index)
+        x: xScale.parse(item[0], index),
+        y: yScale.parse(item[1], index)
       };
     }
     return parsed;
