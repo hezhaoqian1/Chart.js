@@ -1,5 +1,5 @@
 import adapters from '../core/core.adapters.js';
-import {callback as call, isFinite, isNullOrUndef, mergeIf, valueOrDefault} from '../helpers/helpers.core.js';
+import {callback as call, finiteOrDefault, isFinite, isNullOrUndef, mergeIf, valueOrDefault} from '../helpers/helpers.core.js';
 import {toRadians, isNumber, _limitValue} from '../helpers/helpers.math.js';
 import Scale from '../core/core.scale.js';
 import {_arrayUnique, _filterBetween, _lookup} from '../helpers/helpers.collection.js';
@@ -378,8 +378,12 @@ export default class TimeScale extends Scale {
     const timestamps = tickOpts.source === 'labels' ? this.getLabelTimestamps() : this._generate();
 
     if (options.bounds === 'ticks' && timestamps.length) {
-      this.min = this._userMin || timestamps[0];
-      this.max = this._userMax || timestamps[timestamps.length - 1];
+      const tickMin = finiteOrDefault(this._userMin, timestamps[0]);
+      const tickMax = finiteOrDefault(this._userMax, timestamps[timestamps.length - 1]);
+      if (tickMin < tickMax) {
+        this.min = tickMin;
+        this.max = tickMax;
+      }
     }
 
     const min = this.min;
@@ -391,8 +395,8 @@ export default class TimeScale extends Scale {
     // determineUnitForFormatting relies on the number of ticks so we don't use it when
     // autoSkip is enabled because we don't yet know what the final number of ticks will be
     this._unit = timeOpts.unit || (tickOpts.autoSkip
-      ? determineUnitForAutoTicks(timeOpts.minUnit, this.min, this.max, this._getLabelCapacity(min))
-      : determineUnitForFormatting(this, ticks.length, timeOpts.minUnit, this.min, this.max));
+      ? determineUnitForAutoTicks(timeOpts.minUnit, min, max, this._getLabelCapacity(min))
+      : determineUnitForFormatting(this, ticks.length, timeOpts.minUnit, min, max));
     this._majorUnit = !tickOpts.major.enabled || this._unit === 'year' ? undefined
       : determineMajorUnit(this._unit);
     this.initOffsets(timestamps);
@@ -407,7 +411,8 @@ export default class TimeScale extends Scale {
     // Offsets for bar charts need to be handled with the auto skipped
     // ticks. Once ticks have been skipped, we re-compute the offsets.
     if (this.options.offsetAfterAutoskip) {
-      this.initOffsets(this.ticks.map(tick => +tick.value));
+      const timestamps = this.ticks.map(tick => +tick.value);
+      this.initOffsets(this.options.reverse ? timestamps.reverse() : timestamps);
     }
   }
 
@@ -599,11 +604,13 @@ export default class TimeScale extends Scale {
 	 */
   _getLabelSize(label) {
     const ticksOpts = this.options.ticks;
+    const tickFont = this._resolveTickFontOptions(0);
+    this.ctx.font = tickFont.string;
     const tickLabelWidth = this.ctx.measureText(label).width;
     const angle = toRadians(this.isHorizontal() ? ticksOpts.maxRotation : ticksOpts.minRotation);
     const cosRotation = Math.cos(angle);
     const sinRotation = Math.sin(angle);
-    const tickFontSize = this._resolveTickFontOptions(0).size;
+    const tickFontSize = tickFont.size;
 
     return {
       w: (tickLabelWidth * cosRotation) + (tickFontSize * sinRotation),

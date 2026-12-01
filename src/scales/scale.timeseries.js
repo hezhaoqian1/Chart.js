@@ -65,6 +65,13 @@ class TimeSeriesScale extends TimeScale {
     super.initOffsets(timestamps);
   }
 
+  afterAutoSkip() {
+    if (this.options.offsetAfterAutoskip) {
+      const timestamps = this.ticks.map(tick => +tick.value);
+      super.initOffsets(this.options.reverse ? timestamps.reverse() : timestamps);
+    }
+  }
+
   /**
 	 * Returns an array of {time, pos} objects used to interpolate a specific `time` or position
 	 * (`pos`) on the scale, by searching entries before and after the requested value. `pos` is
@@ -160,7 +167,7 @@ class TimeSeriesScale extends TimeScale {
 	 * @return {number}
 	 */
   getDecimalForValue(value) {
-    return (interpolate(this._table, value) - this._minPos) / this._tableRange;
+    return value === null ? NaN : (interpolate(this._table, value) - this._minPos) / this._tableRange;
   }
 
   /**
