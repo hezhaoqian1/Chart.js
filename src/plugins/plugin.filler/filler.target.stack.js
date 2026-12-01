@@ -5,7 +5,7 @@
  */
 
 import {LineElement} from '../../elements/index.js';
-import {_isBetween} from '../../helpers/index.js';
+import {isArray, _isBetween} from '../../helpers/index.js';
 import {_createBoundaryLine} from './filler.helper.js';
 
 /**
@@ -36,14 +36,13 @@ export function _buildStackLine(source) {
  */
 function getLinesBelow(scale, index) {
   const below = [];
-  const metas = scale.getMatchingVisibleMetas('line');
+  const metas = scale.getMatchingVisibleMetas(scale.chart.getDatasetMeta(index).type);
 
-  for (let i = 0; i < metas.length; i++) {
-    const meta = metas[i];
+  for (const meta of metas) {
     if (meta.index === index) {
       break;
     }
-    if (!meta.hidden) {
+    if (!meta.hidden && meta.dataset) {
       below.unshift(meta.dataset);
     }
   }
@@ -85,7 +84,8 @@ function addPointsBelow(points, sourcePoint, linesBelow) {
  * @returns {{point?: PointElement, first?: boolean, last?: boolean}}
  */
 function findPoint(line, sourcePoint, property) {
-  const point = line.interpolate(sourcePoint, property);
+  const interpolated = line.interpolate(sourcePoint, property);
+  const point = isArray(interpolated) ? /** @type {PointElement} */ (interpolated[0]) : interpolated;
   if (!point) {
     return {};
   }
@@ -93,17 +93,15 @@ function findPoint(line, sourcePoint, property) {
   const pointValue = point[property];
   const segments = line.segments;
   const linePoints = line.points;
-  let first = false;
-  let last = false;
-  for (let i = 0; i < segments.length; i++) {
-    const segment = segments[i];
+  let first;
+  let last;
+  for (const segment of segments) {
     const firstValue = linePoints[segment.start][property];
     const lastValue = linePoints[segment.end][property];
-    if (_isBetween(pointValue, firstValue, lastValue)) {
-      first = pointValue === firstValue;
-      last = pointValue === lastValue;
-      break;
+    if (_isBetween(pointValue, firstValue, lastValue, 0)) {
+      first = first !== false && pointValue === firstValue;
+      last = last !== false && pointValue === lastValue;
     }
   }
-  return {first, last, point};
+  return {first: !!first, last: !!last, point};
 }

@@ -27,7 +27,7 @@ const angleFns: PropertyFns = {
 };
 
 const valueFns: PropertyFns = {
-  between: _isBetween,
+  between: (v, start, end) => _isBetween(v, start, end, 0),
   compare: (a, b) => a - b,
   normalize: x => x
 };
