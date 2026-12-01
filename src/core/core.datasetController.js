@@ -242,7 +242,6 @@ const isDirectUpdateMode = (mode) => mode === 'reset' || mode === 'none';
 /** @return {boolean} */
 export const _isDirect = (controller, mode) => isDirectUpdateMode(mode) || controller.chart._animationsDisabled;
 const cloneIfNotShared = (cached, shared) => shared ? cached : Object.assign({}, cached, {$shared: false});
-const canShareAnims = (c, m) => !!c._resolveAnimations(-1, 'default') && (m === 'default' || isDirectUpdateMode(m) || !!c._resolveAnimations(-1, m));
 const isSimpleKey = (k) => typeof k === 'string' && (/^[^.]*[^.\\]$/).test(k);
 const isLinearParse = (s) => s.parse === _fn[2];
 const parseVal = (s, lin, v, i) => lin && Number.isFinite(v) ? v : s.parse(v, i);
@@ -298,20 +297,6 @@ function cancelSharedAnims(controller, shared = controller._sharedOptions, keep)
   }
 }
 
-function trackStyled(controller, element, index, active) {
-  const shared = controller._sharedOptions;
-  const meta = controller._cachedMeta;
-  const styled = meta._st;
-  if (!defined(index) || !shared || styled === false || !element._pt) {
-    return;
-  }
-  if (active || element.options !== shared) {
-    (styled || (meta._st = new Map())).set(element, index);
-  } else if (styled) {
-    styled.delete(element);
-  }
-}
-
 function getFastPoints(controller, styled, elements, start, end, ctx, area, active, onTop) {
   const opts = controller._sharedOptions;
   const type = controller.dataElementType;
@@ -358,12 +343,6 @@ function getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin,
     }
   }
   return {min, max};
-}
-
-function hasZoomBounds(meta) {
-  const iScale = meta._scaleRanges && meta.iScale;
-  const b = iScale && getUserBounds(iScale);
-  return !!(b && (b.min > -Infinity || b.max < Infinity));
 }
 
 function initElements(controller, start, count) {
@@ -984,7 +963,9 @@ export default class DatasetController {
     const cache = this._cachedDataOpts;
     const cacheKey = elementType + '-' + mode;
     const cached = cache[cacheKey];
-    const sharing = this.enableOptionSharing && defined(index) && canShareAnims(this, mode);
+    const sharing = this.enableOptionSharing && defined(index)
+      && this._resolveAnimations(-1, 'default')
+      && (mode === 'default' || isDirectUpdateMode(mode) || this._resolveAnimations(-1, mode));
     if (cached) {
       return cloneIfNotShared(cached, sharing);
     }
@@ -1127,7 +1108,16 @@ export default class DatasetController {
       // This way the once hovered element will end up with the same original shared options instance, after animation.
       options: (!active && this.getSharedOptions(options)) || options
     });
-    trackStyled(this, element, index, active);
+    const shared = this._sharedOptions;
+    const meta = this._cachedMeta;
+    const styled = meta._st;
+    if (shared && styled !== false && element._pt) {
+      if (active || element.options !== shared) {
+        (styled || (meta._st = new Map())).set(element, index);
+      } else if (styled) {
+        styled.delete(element);
+      }
+    }
   }
 
   removeHoverStyle(element, datasetIndex, index) {
@@ -1165,7 +1155,8 @@ export default class DatasetController {
 	 */
   _resyncElements(resetNewElements) {
     const data = this._data;
-    const elements = this._cachedMeta.data;
+    const meta = this._cachedMeta;
+    const elements = meta.data;
 
     // Apply changes detected through array listeners. The inserted elements are
     // parsed and reset only after all the changes, so that the data is parsed in order.
@@ -1188,7 +1179,11 @@ export default class DatasetController {
       this.parse(0, count);
     }
 
-    const initNew = resetNewElements !== false || hasZoomBounds(this._cachedMeta);
+    let initNew = resetNewElements !== false;
+    if (!initNew && meta._scaleRanges && meta.iScale) {
+      const bounds = meta.iScale.getUserBounds();
+      initNew = bounds.minDefined || bounds.maxDefined;
+    }
     if (numData > numMeta) {
       this._insertElements(numMeta, numData - numMeta, initNew);
     } else if (numData < numMeta) {

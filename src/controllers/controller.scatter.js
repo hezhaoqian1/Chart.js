@@ -69,7 +69,7 @@ export default class ScatterController extends DatasetController {
   }
 
   update(mode) {
-    updateLineDataset(this, mode, false);
+    updateLineDataset(this, mode);
   }
 
   addElements() {

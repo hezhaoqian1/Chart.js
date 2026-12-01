@@ -51,9 +51,6 @@ function pointRange(o: Record<string, number> | undefined): number {
   return o ? abs(o.radius || 0) + abs(o.hitRadius || 0) : 0;
 }
 
-const isDefaultPointHit = (el: InteractionElement, shared: unknown, st: StyledMap | false | undefined) =>
-  !!shared && !!el._pt && st !== false && el.inRange === _fn[4] && el.inXRange === _fn[6] && el.inYRange === _fn[7] && el.getProps === _fn[8];
-
 function getSharedRange(
   metaset: ChartMeta & {_st?: StyledMap | false},
   axis: string,
@@ -64,8 +61,9 @@ function getSharedRange(
   const el = metaset.data[0] as InteractionElement | undefined;
   const shared = (metaset.controller as InteractionController)._sharedOptions;
   const st = metaset._st;
-  if (!el || !intersect || useFinalPosition || (axis !== 'xy' && (!iScale || axis !== iScale.axis))
-    || !isDefaultPointHit(el, shared, st)) {
+  const isPoint = () => el && shared && el._pt && st !== false
+    && el.inRange === _fn[4] && el.inXRange === _fn[6] && el.inYRange === _fn[7] && el.getProps === _fn[8];
+  if (!intersect || useFinalPosition || (axis !== 'xy' && (!iScale || axis !== iScale.axis)) || !isPoint()) {
     return -1;
   }
   let max = pointRange(shared);
@@ -100,37 +98,6 @@ function evaluateRange(
   }
 }
 
-function evaluateMetaset(
-  metaset: ChartMeta,
-  axis: string,
-  position: Point,
-  handler: (element: Element & VisualElement, datasetIndex: number, index: number) => void,
-  intersect?: boolean,
-  useFinalPosition?: boolean
-): void {
-  const data = metaset.data as InteractionElement[];
-  let lo = 0;
-  let hi = data.length - 1;
-  const iScale = getSortedScale(metaset, position);
-  const range = getSharedRange(metaset, axis, iScale, intersect, useFinalPosition);
-  if (iScale) {
-    const searchAxis = iScale.axis as 'x' | 'y';
-    const value = position[searchAxis];
-    const reverse = iScale._reversePixels;
-
-    if (!intersect && axis === searchAxis) {
-      const res = (reverse ? _rlookupByKey : _lookupByKey)(data as unknown as LookupTable, searchAxis, value);
-      lo = _expand(data as unknown as LookupTable, searchAxis, _findDefined(metaset, res.lo, -1), -1);
-      hi = _expand(data as unknown as LookupTable, searchAxis, _findDefined(metaset, res.hi, 1), 1);
-    } else if (range >= 0) {
-      const delta = reverse ? -range : range;
-      lo = _lookupAxis(data as unknown as LookupTable, searchAxis, reverse, value - delta);
-      hi = _lookupAxis(data as unknown as LookupTable, searchAxis, reverse, value + delta, true);
-    }
-  }
-  evaluateRange(data, metaset.index, lo, hi, handler, position, axis === 'xy' ? range : -1);
-}
-
 /**
  * Helper function to select candidate elements for interaction
  * @param chart - the chart
@@ -149,7 +116,27 @@ function evaluateInteractionItems(
   useFinalPosition?: boolean
 ): void {
   for (const metaset of chart.getSortedVisibleDatasetMetas() as ChartMeta[]) {
-    evaluateMetaset(metaset, axis, position, handler, intersect, useFinalPosition);
+    const data = metaset.data as InteractionElement[];
+    let lo = 0;
+    let hi = data.length - 1;
+    const iScale = getSortedScale(metaset, position);
+    const range = getSharedRange(metaset, axis, iScale, intersect, useFinalPosition);
+    if (iScale) {
+      const searchAxis = iScale.axis as 'x' | 'y';
+      const value = position[searchAxis];
+      const reverse = iScale._reversePixels;
+
+      if (!intersect && axis === searchAxis) {
+        const res = (reverse ? _rlookupByKey : _lookupByKey)(data as unknown as LookupTable, searchAxis, value);
+        lo = _expand(data as unknown as LookupTable, searchAxis, _findDefined(metaset, res.lo, -1), -1);
+        hi = _expand(data as unknown as LookupTable, searchAxis, _findDefined(metaset, res.hi, 1), 1);
+      } else if (range >= 0) {
+        const delta = reverse ? -range : range;
+        lo = _lookupAxis(data as unknown as LookupTable, searchAxis, reverse, value - delta);
+        hi = _lookupAxis(data as unknown as LookupTable, searchAxis, reverse, value + delta, true);
+      }
+    }
+    evaluateRange(data, metaset.index, lo, hi, handler, position, axis === 'xy' ? range : -1);
   }
 }
 

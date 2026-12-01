@@ -382,14 +382,28 @@ export default class Config {
   resolveNamedOptions(scopes, names, context, prefixes = ['']) {
     const result = {$shared: true};
     const [resolver, sub] = getResolver(this._resolverCache, scopes, prefixes);
-    if (needContext(resolver, names, sub, result)) {
-      result.$shared = false;
-      context = isFunction(context) ? context() : context;
-      // subResolver is passed to scriptable options. It should not resolve to hover options.
-      const options = _attachContext(resolver, context, attach(sub, context));
-      for (const prop of names) {
-        result[prop] = options[prop];
+    const {isScriptable, isIndexable} = _descriptors(resolver);
+    const dynamic = (prop, value) => (isScriptable(prop) && (isFunction(value) || (isObject(value)
+      && Object.getOwnPropertyNames(value).some((key) => isFunction(value[key])))))
+      || (isIndexable(prop) && isArray(value));
+
+    for (const prop of names) {
+      let value = resolver[prop];
+      if (dynamic(prop, value)) {
+        const key = isFunction(value) && /** @type {any} */ (value)._h;
+        if (!key || dynamic(key, sub[key])) {
+          result.$shared = false;
+          context = isFunction(context) ? context() : context;
+          // subResolver is passed to scriptable options. It should not resolve to hover options.
+          const options = _attachContext(resolver, context, attach(sub, context));
+          for (const p of names) {
+            result[p] = options[p];
+          }
+          break;
+        }
+        value = value(undefined, sub);
       }
+      result[prop] = value;
     }
     return result;
   }
@@ -423,26 +437,4 @@ function getResolver(resolverCache, scopes, prefixes) {
     cache.set(cacheKey, cached);
   }
   return cached;
-}
-
-const hasFunction = value => isFunction(value) || (isObject(value)
-  && Object.getOwnPropertyNames(value).some((key) => isFunction(value[key])));
-
-function needContext(proxy, names, sub, result) {
-  const {isScriptable, isIndexable} = _descriptors(proxy);
-  const dynamic = (prop, value) => (isScriptable(prop) && hasFunction(value))
-    || (isIndexable(prop) && isArray(value));
-
-  for (const prop of names) {
-    let value = proxy[prop];
-    if (dynamic(prop, value)) {
-      const key = isFunction(value) && /** @type {any} */ (value)._h;
-      if (!key || dynamic(key, sub[key])) {
-        return true;
-      }
-      value = value(undefined, sub);
-    }
-    result[prop] = value;
-  }
-  return false;
 }
