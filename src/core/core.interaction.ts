@@ -35,6 +35,8 @@ type SortedMeta = ChartMeta & {_hu?: boolean, _pr?: boolean, _ax?: number, _un?:
 const isSortedReady = (m: SortedMeta) =>
   m._sorted && !m._hu && !m._pr && !m._un && (!m._ax || (m._ax < 2 && !animator.has(m.controller.chart as unknown as Chart) && !(m._ax = 0)));
 
+const hasFinalAnims = (chart: Chart, useFinalPosition?: boolean) => !!(useFinalPosition && animator.has(chart));
+
 function getSortedScale(metaset: SortedMeta, position: Point): AxisScale | null {
   const data = metaset.data as unknown as LookupTable;
   const len = data.length;
@@ -115,12 +117,13 @@ function evaluateInteractionItems(
   intersect?: boolean,
   useFinalPosition?: boolean
 ): void {
+  const anim = hasFinalAnims(chart, useFinalPosition);
   for (const metaset of chart.getSortedVisibleDatasetMetas() as ChartMeta[]) {
     const data = metaset.data as InteractionElement[];
     let lo = 0;
     let hi = data.length - 1;
     const iScale = getSortedScale(metaset, position);
-    const range = getSharedRange(metaset, axis, iScale, intersect, useFinalPosition);
+    const range = getSharedRange(metaset, axis, iScale, intersect, anim);
     if (iScale) {
       const searchAxis = iScale.axis as 'x' | 'y';
       const value = position[searchAxis];
@@ -202,6 +205,24 @@ function getNearestRadialItems(chart: Chart, position: Point, axis: string, useF
   return items;
 }
 
+function searchUnsortedXY(
+  data: InteractionElement[],
+  index: number,
+  position: Point,
+  getMinDist: () => number,
+  evaluate: (element: InteractionElement, datasetIndex: number, index: number) => void
+): void {
+  const {x: mx, y: my} = position;
+  let d = getMinDist();
+  for (let j = 0, len = data.length; j < len; ++j) {
+    const el = data[j];
+    if (!el.skip && abs(mx - el.x) <= d && abs(my - el.y) <= d) {
+      evaluate(el, index, j);
+      d = getMinDist();
+    }
+  }
+}
+
 function searchNearestXY(
   metaset: ChartMeta,
   position: Point,
@@ -209,10 +230,14 @@ function searchNearestXY(
   evaluate: (element: InteractionElement, datasetIndex: number, index: number) => void
 ): void {
   const {index, data} = metaset;
-  const iScale = getSortedScale(metaset, position);
-  const first = data[0] as InteractionElement;
-  if (!iScale || first.getCenterPoint !== _fn[5] || first.getProps !== _fn[8]) {
+  const first = data[0] as InteractionElement | undefined;
+  if (!first || first.getCenterPoint !== _fn[5] || first.getProps !== _fn[8]) {
     evaluateRange(data as InteractionElement[], index, 0, data.length - 1, evaluate);
+    return;
+  }
+  const iScale = getSortedScale(metaset, position);
+  if (!iScale) {
+    searchUnsortedXY(data as InteractionElement[], index, position, getMinDist, evaluate);
     return;
   }
 
@@ -295,7 +320,7 @@ function getNearestItems(
     }
   }
 
-  if (axis !== 'xy' || intersect || useFinalPosition) {
+  if (axis !== 'xy' || intersect || hasFinalAnims(chart, useFinalPosition)) {
     evaluateInteractionItems(chart, axis, position, evaluationFunc, intersect, useFinalPosition);
     return items;
   }

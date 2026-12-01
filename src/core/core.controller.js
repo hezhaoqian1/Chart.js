@@ -1206,7 +1206,7 @@ class Chart {
     args.cancelable = false;
     this.notifyPlugins('afterEvent', args, eventFilter);
 
-    if (changed || args.changed) {
+    if (!replay && (changed || args.changed)) {
       this.render();
     }
 
