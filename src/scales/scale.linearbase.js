@@ -4,6 +4,17 @@ import Scale from '../core/core.scale.js';
 import {formatNumber} from '../helpers/helpers.intl.js';
 import {_fn} from '../core/core.fast.js';
 
+const MIN_SPACING = 1e-14;
+
+function isWholeStep(min, max, step) {
+  const n = step > 0 && step < Infinity ? (max - min) / step : NaN;
+  if (!(n > 0 && n < Infinity)) {
+    return false;
+  }
+  const tol = Math.min(1e-3, Math.max((Math.abs(min) + Math.abs(max)) / step * 4 * Number.EPSILON, MIN_SPACING));
+  return almostWhole(n, tol);
+}
+
 /**
  * Generate a set of linear ticks for an axis
  * 1. If generationOptions.min, generationOptions.max, and generationOptions.step are defined:
@@ -29,7 +40,6 @@ function generateTicks(generationOptions, dataRange) {
   // "nice number" algorithm. See https://stackoverflow.com/questions/8506881/nice-label-algorithm-for-charts-with-minimum-ticks
   // for details.
 
-  const MIN_SPACING = 1e-14;
   const {bounds, step, min, max, precision, count, maxTicks, maxDigits, includeBounds} = generationOptions;
   const unit = step || 1;
   const maxSpaces = maxTicks - 1;
@@ -72,7 +82,7 @@ function generateTicks(generationOptions, dataRange) {
     niceMax = rmax;
   }
 
-  if (minDefined && maxDefined && step && almostWhole((max - min) / step, spacing / 1000)) {
+  if (minDefined && maxDefined && step && isWholeStep(min, max, step)) {
     // Case 1: If min, max and stepSize are set and they make an evenly spaced scale use it.
     // spacing = step;
     // numSpaces = (max - min) / spacing;
@@ -94,7 +104,7 @@ function generateTicks(generationOptions, dataRange) {
     numSpaces = (niceMax - niceMin) / spacing;
 
     // If very close to our rounded value, use it.
-    if (almostEquals(numSpaces, Math.round(numSpaces), spacing / 1000)) {
+    if (isWholeStep(niceMin, niceMax, spacing)) {
       numSpaces = Math.round(numSpaces);
     } else {
       numSpaces = Math.ceil(numSpaces);
