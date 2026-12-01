@@ -833,26 +833,28 @@ class Chart {
   getDatasetMeta(datasetIndex) {
     const dataset = this.data.datasets[datasetIndex];
     const metasets = this._metasets;
-    let meta = metasets.filter(x => x && x._dataset === dataset).pop();
-
-    if (!meta) {
-      meta = {
-        type: null,
-        data: [],
-        dataset: null,
-        controller: null,
-        hidden: null,			// See isDatasetVisible() comment
-        xAxisID: null,
-        yAxisID: null,
-        order: dataset && dataset.order || 0,
-        index: datasetIndex,
-        _dataset: dataset,
-        _parsed: [],
-        _sorted: false
-      };
-      metasets.push(meta);
+    for (let i = metasets.length - 1; i >= 0; --i) {
+      const meta = metasets[i];
+      if (meta && meta._dataset === dataset) {
+        return meta;
+      }
     }
 
+    const meta = {
+      type: null,
+      data: [],
+      dataset: null,
+      controller: null,
+      hidden: null,			// See isDatasetVisible() comment
+      xAxisID: null,
+      yAxisID: null,
+      order: dataset && dataset.order || 0,
+      index: datasetIndex,
+      _dataset: dataset,
+      _parsed: [],
+      _sorted: false
+    };
+    metasets.push(meta);
     return meta;
   }
 
@@ -1153,7 +1155,14 @@ class Chart {
 	 */
   _updateHoverStyles(active, lastActive, replay) {
     const hoverOptions = this.options.hover;
-    const diff = (a, b) => a.filter(x => !b.some(y => x.datasetIndex === y.datasetIndex && x.index === y.index));
+    const key = x => `${x.datasetIndex}:${x.index}`;
+    const diff = (a, b) => {
+      if (!a.length || !b.length) {
+        return a;
+      }
+      const seen = new Set(b.map(key));
+      return a.filter(x => !seen.has(key(x)));
+    };
     const deactivated = diff(lastActive, active);
     const activated = replay ? active : diff(active, lastActive);
 
