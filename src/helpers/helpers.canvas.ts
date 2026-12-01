@@ -187,20 +187,6 @@ export function drawPoint(
   x: number,
   y: number
 ) {
-  const style = options.pointStyle;
-  if (style === 'circle' || style === undefined) {
-    const radius = options.radius;
-    if (radius > 0) {
-      ctx.beginPath();
-      ctx.arc(x, y, radius, 0, TAU);
-      ctx.closePath();
-      ctx.fill();
-      if (options.borderWidth > 0) {
-        ctx.stroke();
-      }
-    }
-    return;
-  }
   // eslint-disable-next-line @typescript-eslint/no-use-before-define
   drawPointLegend(ctx, options, x, y, null);
 }

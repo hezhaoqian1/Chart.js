@@ -1,4 +1,4 @@
-describe('Perf 1B-max: helpers.canvas drawPoint circle fast path and drawPointLegend parity', function() {
+describe('helpers.canvas drawPoint and drawPointLegend parity', function() {
   function makeMockCtx() {
     const calls = [];
     const record = (name) => function() {
