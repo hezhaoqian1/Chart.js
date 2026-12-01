@@ -375,15 +375,9 @@ function dashChanged(a: unknown, b: unknown) {
 }
 
 function styleChanged(style: AnyObject, prevStyle: AnyObject) {
-  if (!prevStyle) {
-    return false;
-  }
-  for (const key of STYLE_KEYS) {
+  return prevStyle && STYLE_KEYS.some(key => {
     const a = style[key];
     const b = prevStyle[key];
-    if (a !== b && !Object.is(a, b) && (key !== STYLE_KEYS[2] || dashChanged(a, b))) {
-      return true;
-    }
-  }
-  return false;
+    return a !== b && !Object.is(a, b) && (key !== STYLE_KEYS[2] || dashChanged(a, b));
+  });
 }

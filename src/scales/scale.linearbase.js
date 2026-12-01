@@ -7,12 +7,9 @@ import {_fn} from '../core/core.fast.js';
 const MIN_SPACING = 1e-14;
 
 function isWholeStep(min, max, step) {
-  const n = step > 0 && step < Infinity ? (max - min) / step : NaN;
-  if (!(n > 0 && n < Infinity)) {
-    return false;
-  }
-  const tol = Math.min(1e-3, Math.max((Math.abs(min) + Math.abs(max)) / step * 4 * Number.EPSILON, MIN_SPACING));
-  return almostWhole(n, tol);
+  const n = (max - min) / step;
+  return step > 0 && n > 0 && n < Infinity
+    && almostWhole(n, Math.min(1e-3, Math.max((Math.abs(min) + Math.abs(max)) / step * 4 * Number.EPSILON, MIN_SPACING)));
 }
 
 /**
@@ -188,10 +185,7 @@ export default class LinearScaleBase extends Scale {
     if (typeof raw === 'number') {
       return raw > -Infinity && raw < Infinity ? raw : null;
     }
-    if (isNullOrUndef(raw)) {
-      return null;
-    }
-    if (raw instanceof Number && !isFinite(+raw)) {
+    if (isNullOrUndef(raw) || (raw instanceof Number && !isFinite(+raw))) {
       return null;
     }
 

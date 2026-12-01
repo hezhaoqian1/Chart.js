@@ -134,14 +134,15 @@ function createMutationObserver(chart, type, listener) {
   if (!canvas) {
     return;
   }
-  const isAttach = type === 'attach';
-  const first = isAttach ? 'addedNodes' : 'removedNodes';
-  const second = isAttach ? 'removedNodes' : 'addedNodes';
+  const nodes = ['addedNodes', 'removedNodes'];
+  if (type !== 'attach') {
+    nodes.reverse();
+  }
   const observer = new MutationObserver(entries => {
     let trigger = false;
     for (const entry of entries) {
-      trigger = trigger || nodeListContains(entry[first], canvas);
-      trigger = trigger && !nodeListContains(entry[second], canvas);
+      trigger = trigger || nodeListContains(entry[nodes[0]], canvas);
+      trigger = trigger && !nodeListContains(entry[nodes[1]], canvas);
     }
     if (trigger) {
       listener();

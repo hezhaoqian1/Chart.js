@@ -171,13 +171,14 @@ function drawCross(
   ctx.moveTo(x - xOffsetW, y - yOffset);
   if (rect) {
     ctx.lineTo(x + yOffsetW, y - xOffset);
-    ctx.lineTo(x + xOffsetW, y + yOffset);
-    ctx.lineTo(x - yOffsetW, y + xOffset);
-    ctx.closePath();
-  } else {
-    ctx.lineTo(x + xOffsetW, y + yOffset);
+  }
+  ctx.lineTo(x + xOffsetW, y + yOffset);
+  if (!rect) {
     ctx.moveTo(x + yOffsetW, y - xOffset);
-    ctx.lineTo(x - yOffsetW, y + xOffset);
+  }
+  ctx.lineTo(x - yOffsetW, y + xOffset);
+  if (rect) {
+    ctx.closePath();
   }
 }
 
@@ -266,22 +267,21 @@ export function drawPointLegend(
       ctx.closePath();
       break;
     case 'rect':
-      if (!rotation) {
-        size = Math.SQRT1_2 * radius;
-        xOffset = w ? width : size;
-        ctx.rect(x - xOffset, y - size, 2 * xOffset, 2 * size);
-        break;
-      }
-      drawCross(ctx, x, y, rad + QUARTER_PI, radius, width, true);
-      break;
     case 'rectRot':
+      if (style === 'rect') {
+        if (!rotation) {
+          size = Math.SQRT1_2 * radius;
+          xOffset = w ? width : size;
+          ctx.rect(x - xOffset, y - size, 2 * xOffset, 2 * size);
+          break;
+        }
+        rad += QUARTER_PI;
+      }
       drawCross(ctx, x, y, rad, radius, width, true);
       break;
-    case 'cross':
-      drawCross(ctx, x, y, rad, radius, width);
-      break;
     case 'crossRot':
-      drawCross(ctx, x, y, rad + QUARTER_PI, radius, width);
+    case 'cross':
+      drawCross(ctx, x, y, style === 'cross' ? rad : rad + QUARTER_PI, radius, width);
       break;
     case 'star':
       drawCross(ctx, x, y, rad, radius, width);

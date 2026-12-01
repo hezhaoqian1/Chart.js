@@ -850,5 +850,44 @@ describe('Core.Interaction edge cases', function() {
         expect(queryHits(chart, pt99.x, pt99.y, 'nearest', {axis: 'xy', intersect: false})).toEqual([{datasetIndex: 0, index: 99}]);
       });
     }
+
+    it('should find nearest point after duplicate coordinates on reversed-x and default indexAxis: y multi-dataset charts', function() {
+      const revX = window.acquireChart({
+        type: 'scatter',
+        data: {
+          datasets: [
+            {data: [{x: 52, y: 50}, {x: 60, y: 50}]},
+            {data: [{x: 50, y: 10}, {x: 50, y: 20}, {x: 52, y: 49}]},
+          ],
+        },
+        options: {
+          scales: {
+            x: {type: 'linear', min: 0, max: 100, reverse: true},
+            y: {type: 'linear', min: 0, max: 100},
+          },
+        },
+      });
+      const revPt = revX.getDatasetMeta(1).data[2];
+      expect(queryHits(revX, revPt.x, revPt.y, 'nearest', {axis: 'xy', intersect: false})).toEqual([{datasetIndex: 1, index: 2}]);
+
+      const vertY = window.acquireChart({
+        type: 'scatter',
+        data: {
+          datasets: [
+            {data: [{x: 50, y: 52}, {x: 50, y: 60}]},
+            {data: [{x: 10, y: 50}, {x: 20, y: 50}, {x: 49, y: 52}]},
+          ],
+        },
+        options: {
+          indexAxis: 'y',
+          scales: {
+            x: {type: 'linear', min: 0, max: 100},
+            y: {type: 'linear', min: 0, max: 100},
+          },
+        },
+      });
+      const vertPt = vertY.getDatasetMeta(1).data[2];
+      expect(queryHits(vertY, vertPt.x, vertPt.y, 'nearest', {axis: 'xy', intersect: false})).toEqual([{datasetIndex: 1, index: 2}]);
+    });
   });
 });

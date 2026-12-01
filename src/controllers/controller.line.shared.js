@@ -24,12 +24,8 @@ function getPrevParsed(ctrl, parsedArr, checkGap, s) {
 
 function setXYSkip(properties, xy, iAxis, vAxis, iPixel, vPixel, nullData) {
   if (xy) {
-    if (properties.x !== iPixel) {
-      properties.x = iPixel;
-    }
-    if (properties.y !== vPixel) {
-      properties.y = vPixel;
-    }
+    properties.x = iPixel;
+    properties.y = vPixel;
   } else {
     properties[iAxis] = iPixel;
     properties[vAxis] = vPixel;

@@ -203,7 +203,7 @@ function clearItemStack(stack, datasetIndex, subStack, index) {
   if (visualValues) {
     delete visualValues[datasetIndex];
   }
-  if (subStack && Object.keys(stack).every(k => k[0] === '_') && subStack[index] === stack) {
+  if (subStack && subStack[index] === stack && Object.keys(stack).every(k => k[0] === '_')) {
     delete subStack[index];
   }
 }
@@ -217,8 +217,7 @@ function clearStacks(meta, items) {
   }
 
   const datasetIndex = controller.index;
-  const chart = controller.chart;
-  const stacks = chart && chart._stacks;
+  const stacks = controller.chart && controller.chart._stacks;
   const subStack = stacks && iScale && stacks[getStackKey(iScale, vScale, meta)];
   if (subStack && !items && !controller._parsing) {
     Object.keys(subStack).forEach(k => clearItemStack(subStack[k], datasetIndex, subStack, k));
@@ -511,24 +510,23 @@ export default class DatasetController {
     if (_data === data || (isObj && !reset && this._objectData === data)) {
       return;
     }
+    const meta = this._cachedMeta;
     if (_data) {
       // This case happens when the user replaced the data instance.
       unlistenArrayEvents(_data, this);
       // Discard old parsed data and stacks
-      const meta = this._cachedMeta;
       clearStacks(meta);
       meta._parsed = [];
       this._syncList = [];
     }
+    this._objectData = isObj ? /** @type {any} */ (data) : undefined;
     if (isObj) {
-      this._data = convertObjectDataToArray(data, this._cachedMeta);
-      this._objectData = /** @type {any} */ (data);
+      this._data = convertObjectDataToArray(data, meta);
     } else {
       if (Object.isExtensible(data)) {
         listenArrayEvents(data, this);
       }
       this._data = data;
-      this._objectData = undefined;
     }
   }
 
@@ -781,10 +779,8 @@ export default class DatasetController {
     }
 
     const range = {min: Infinity, max: -Infinity};
-    const scan = (dir) => {
-      const step = dir ? -1 : 1;
-      const to = dir ? -1 : end;
-      for (let i = dir ? end - 1 : start; i * step < to * step; i += step) {
+    const scan = (step) => {
+      for (let i = step > 0 ? start : end - 1; i >= start && i < end; i += step) {
         const parsed = _parsed[i];
         const other = parsed[otherAxis];
         if (isFinite(parsed[scaleAxis]) && !(otherMin > other || otherMax < other)) {
@@ -795,9 +791,9 @@ export default class DatasetController {
         }
       }
     };
-    scan(0);
+    scan(1);
     if (sorted) {
-      scan(1);
+      scan(-1);
     }
     return range;
   }

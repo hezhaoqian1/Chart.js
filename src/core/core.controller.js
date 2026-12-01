@@ -1015,8 +1015,9 @@ class Chart {
     const listeners = this._responsiveListeners;
     const platform = this.platform;
 
+    const isActive = () => this.canvas && this._responsiveListeners === listeners;
     const _add = (type, listener) => {
-      if (this.canvas && this._responsiveListeners === listeners) {
+      if (isActive()) {
         platform.addEventListener(this, type, listener);
         listeners[type] = listener;
       }
@@ -1029,7 +1030,7 @@ class Chart {
     };
 
     const listener = (width, height) => {
-      if (this.canvas && this.attached && this._responsiveListeners === listeners) {
+      if (this.attached && isActive()) {
         this.resize(width, height);
       }
     };
@@ -1164,7 +1165,7 @@ class Chart {
 	 */
   _updateHoverStyles(active, lastActive, replay) {
     const hoverOptions = this.options.hover;
-    const key = x => `${x.datasetIndex}:${x.index}`;
+    const key = x => x.datasetIndex + ':' + x.index;
     const diff = (a, b) => {
       if (!a.length || !b.length) {
         return a;

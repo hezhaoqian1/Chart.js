@@ -29,36 +29,32 @@ export function throttled<TArgs extends Array<any>>(
   thisArg: any,
 ): (...args: TArgs) => void {
   let argsToUse: TArgs;
-  let ticking = false;
   let id: number;
   let token = 0;
 
   const wrapper = function(...args: TArgs) {
     // Save the args for use later
+    const armed = argsToUse;
     argsToUse = args;
-    if (!ticking) {
-      ticking = true;
+    if (!armed) {
       const cur = ++token;
       id = requestAnimFrame.call(window, () => {
-        if (cur !== token) {
-          return;
+        if (cur === token) {
+          const callArgs = argsToUse;
+          argsToUse = null;
+          fn.apply(thisArg, callArgs);
         }
-        ticking = false;
-        const callArgs = argsToUse;
-        argsToUse = null;
-        fn.apply(thisArg, callArgs);
       });
     }
   };
   wrapper.cancel = () => {
-    if (ticking) {
-      ticking = false;
+    if (argsToUse) {
+      argsToUse = null;
       ++token;
       if (typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(id);
       }
     }
-    argsToUse = null;
   };
   return wrapper;
 }
@@ -130,11 +126,7 @@ export function _getStartAndCountOfVisiblePoints(meta: ChartMeta<'line' | 'scatt
       if (minDefined) {
         start = _limitValue(_findDefined(meta, lookup(min), -1), 0, pointCount - 1);
       }
-      if (maxDefined) {
-        count = _limitValue(_findDefined(meta, lookup(max, true), 1) + 1, start, pointCount) - start;
-      } else {
-        count = pointCount - start;
-      }
+      count = (maxDefined ? _limitValue(_findDefined(meta, lookup(max, true), 1) + 1, start, pointCount) : pointCount) - start;
     }
   }
 
