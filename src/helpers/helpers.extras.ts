@@ -31,13 +31,18 @@ export function throttled<TArgs extends Array<any>>(
   let argsToUse: TArgs;
   let ticking = false;
   let id: number;
+  let token = 0;
 
   const wrapper = function(...args: TArgs) {
     // Save the args for use later
     argsToUse = args;
     if (!ticking) {
       ticking = true;
+      const cur = ++token;
       id = requestAnimFrame.call(window, () => {
+        if (cur !== token) {
+          return;
+        }
         ticking = false;
         const callArgs = argsToUse;
         argsToUse = null;
@@ -48,6 +53,7 @@ export function throttled<TArgs extends Array<any>>(
   wrapper.cancel = () => {
     if (ticking) {
       ticking = false;
+      ++token;
       if (typeof cancelAnimationFrame === 'function') {
         cancelAnimationFrame(id);
       }

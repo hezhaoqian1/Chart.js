@@ -1029,7 +1029,7 @@ class Chart {
     };
 
     const listener = (width, height) => {
-      if (this.canvas && this.attached) {
+      if (this.canvas && this.attached && this._responsiveListeners === listeners) {
         this.resize(width, height);
       }
     };

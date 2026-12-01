@@ -524,6 +524,115 @@ describe('Upstream issue #12312: detached/destroyed resize and observer/rAF life
       expect(hoverSpy2).not.toHaveBeenCalled();
       expect(chart2.getActiveElements()).toEqual([]);
     });
+
+    it('should not invoke throttled callback with null args or corrupt re-armed call when cancelAnimationFrame is unavailable or faked', async function() {
+      const ctx = {tag: 'ctx'};
+      const calls = [];
+      const wrapped = Chart.helpers.throttled(function(label, value) {
+        calls.push([this, label, value]);
+      }, ctx);
+
+      const cancelStub = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+      try {
+        wrapped('first', 1);
+        wrapped.cancel();
+        await nextFrames(2);
+        expect(calls).toEqual([]);
+
+        wrapped('stale', 1);
+        wrapped.cancel();
+        wrapped('fresh', 2);
+        await nextFrames(3);
+        expect(calls).toEqual([[ctx, 'fresh', 2]]);
+      } finally {
+        cancelStub.mockRestore();
+      }
+    });
+
+    it('should not throw in fromNativeEvent when a DOM listener is removed while cancelAnimationFrame is faked', async function() {
+      const hoverSpy = vi.fn();
+      const errors = [];
+      const onError = (e) => {
+        errors.push(e.error || e.message);
+        e.preventDefault();
+      };
+      const chart = acquireChart({
+        type: 'line',
+        data: {labels: ['A', 'B', 'C'], datasets: [{data: [10, 20, 30]}]},
+        options: {animation: false, events: ['mousemove'], onHover: hoverSpy}
+      });
+
+      const point = chart.getDatasetMeta(0).data[1];
+      const rect = chart.canvas.getBoundingClientRect();
+      const cancelStub = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+      window.addEventListener('error', onError);
+      try {
+        chart.canvas.dispatchEvent(new MouseEvent('mousemove', {
+          bubbles: true,
+          cancelable: true,
+          clientX: rect.left + point.x,
+          clientY: rect.top + point.y,
+          view: window
+        }));
+        chart.options.events = ['click'];
+        chart.update();
+
+        await nextFrames(3);
+        expect(errors).toEqual([]);
+        expect(hoverSpy).not.toHaveBeenCalled();
+      } finally {
+        window.removeEventListener('error', onError);
+        cancelStub.mockRestore();
+      }
+    });
+
+    it('should ignore stale resize callbacks after responsive is toggled off or rebound', async function() {
+      const origDpr = window.devicePixelRatio;
+      const chart = acquireChart({
+        type: 'line',
+        data: {labels: ['A', 'B'], datasets: [{data: [1, 2]}]},
+        options: {
+          responsive: true,
+          maintainAspectRatio: false,
+          animation: false
+        }
+      }, {
+        wrapper: {style: 'width: 300px; height: 200px; position: relative;'}
+      });
+
+      const wrapper = chart.$test.wrapper;
+      await nextFrames(2);
+
+      const staleResizeListener = chart._responsiveListeners.resize;
+      const resizeSpy = vi.spyOn(chart, 'resize');
+      const cancelStub = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+      try {
+        window.devicePixelRatio = 2.5;
+        window.dispatchEvent(new Event('resize'));
+
+        chart.options.responsive = false;
+        chart.update();
+        await nextFrames(3);
+        expect(resizeSpy).not.toHaveBeenCalled();
+
+        staleResizeListener(450, 220);
+        expect(resizeSpy).not.toHaveBeenCalled();
+
+        chart.options.responsive = true;
+        chart.update();
+        resizeSpy.mockClear();
+
+        staleResizeListener(480, 240);
+        expect(resizeSpy).not.toHaveBeenCalled();
+      } finally {
+        window.devicePixelRatio = origDpr;
+        cancelStub.mockRestore();
+        resizeSpy.mockRestore();
+        if (wrapper.parentNode) {
+          wrapper.remove();
+        }
+      }
+    });
   });
 
   describe('responsive toggle and full attach/detach/re-attach/resize/destroy lifecycle', function() {
