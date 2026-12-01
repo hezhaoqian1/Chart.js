@@ -27,21 +27,34 @@ export const requestAnimFrame = (function() {
 export function throttled<TArgs extends Array<any>>(
   fn: (...args: TArgs) => void,
   thisArg: any,
-) {
-  let argsToUse = [] as TArgs;
+): (...args: TArgs) => void {
+  let argsToUse: TArgs;
   let ticking = false;
+  let id: number;
 
-  return function(...args: TArgs) {
+  const wrapper = function(...args: TArgs) {
     // Save the args for use later
     argsToUse = args;
     if (!ticking) {
       ticking = true;
-      requestAnimFrame.call(window, () => {
+      id = requestAnimFrame.call(window, () => {
         ticking = false;
-        fn.apply(thisArg, argsToUse);
+        const callArgs = argsToUse;
+        argsToUse = null;
+        fn.apply(thisArg, callArgs);
       });
     }
   };
+  wrapper.cancel = () => {
+    if (ticking) {
+      ticking = false;
+      if (typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(id);
+      }
+    }
+    argsToUse = null;
+  };
+  return wrapper;
 }
 
 /**

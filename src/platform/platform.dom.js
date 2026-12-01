@@ -101,6 +101,9 @@ function addListener(node, type, listener) {
 }
 
 function removeListener(chart, type, listener) {
+  if (listener && listener.cancel) {
+    listener.cancel();
+  }
   if (chart && chart.canvas) {
     chart.canvas.removeEventListener(type, listener, eventListenerOptions);
   }
@@ -126,29 +129,19 @@ function nodeListContains(nodeList, canvas) {
   }
 }
 
-function createAttachObserver(chart, type, listener) {
+function createMutationObserver(chart, type, listener) {
   const canvas = chart.canvas;
+  if (!canvas) {
+    return;
+  }
+  const isAttach = type === 'attach';
+  const first = isAttach ? 'addedNodes' : 'removedNodes';
+  const second = isAttach ? 'removedNodes' : 'addedNodes';
   const observer = new MutationObserver(entries => {
     let trigger = false;
     for (const entry of entries) {
-      trigger = trigger || nodeListContains(entry.addedNodes, canvas);
-      trigger = trigger && !nodeListContains(entry.removedNodes, canvas);
-    }
-    if (trigger) {
-      listener();
-    }
-  });
-  observer.observe(document, {childList: true, subtree: true});
-  return observer;
-}
-
-function createDetachObserver(chart, type, listener) {
-  const canvas = chart.canvas;
-  const observer = new MutationObserver(entries => {
-    let trigger = false;
-    for (const entry of entries) {
-      trigger = trigger || nodeListContains(entry.removedNodes, canvas);
-      trigger = trigger && !nodeListContains(entry.addedNodes, canvas);
+      trigger = trigger || nodeListContains(entry[first], canvas);
+      trigger = trigger && !nodeListContains(entry[second], canvas);
     }
     if (trigger) {
       listener();
@@ -182,7 +175,11 @@ function listenDevicePixelRatioChanges(chart, resize) {
 }
 
 function unlistenDevicePixelRatioChanges(chart) {
-  drpListeningCharts.delete(chart);
+  const resize = drpListeningCharts.get(chart);
+  if (resize) {
+    resize.cancel();
+    drpListeningCharts.delete(chart);
+  }
   if (!drpListeningCharts.size) {
     window.removeEventListener('resize', onWindowResize);
   }
@@ -195,6 +192,9 @@ function createResizeObserver(chart, type, listener) {
     return;
   }
   const resize = throttled((width, height) => {
+    if (chart.ctx === null) {
+      return;
+    }
     const w = container.clientWidth;
     listener(width, height);
     if (w < container.clientWidth) {
@@ -334,8 +334,8 @@ export default class DomPlatform extends BasePlatform {
 
     const proxies = chart.$proxies || (chart.$proxies = {});
     const handlers = {
-      attach: createAttachObserver,
-      detach: createDetachObserver,
+      attach: createMutationObserver,
+      detach: createMutationObserver,
       resize: createResizeObserver
     };
     const handler = handlers[type] || createProxyAndListen;

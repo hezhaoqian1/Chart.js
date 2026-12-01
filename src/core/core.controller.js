@@ -267,6 +267,9 @@ class Chart {
 	 * @param {number} [height]
 	 */
   resize(width, height) {
+    if (!this.canvas) {
+      return;
+    }
     if (!animator.running(this)) {
       this._resize(width, height);
     } else {
@@ -709,7 +712,7 @@ class Chart {
     }
     this.clear();
 
-    if (this.width <= 0 || this.height <= 0) {
+    if (!this.canvas || this.width <= 0 || this.height <= 0) {
       return;
     }
 
@@ -934,6 +937,8 @@ class Chart {
     let i, ilen;
     this.stop();
     animator.remove(this);
+    this._doResize.cancel();
+    this._resizeBeforeDraw = null;
 
     for (i = 0, ilen = this._metasets.length; i < ilen; ++i) {
       this._destroyDatasetMeta(i);
@@ -946,7 +951,6 @@ class Chart {
     const {canvas, ctx} = this;
 
     this._stop();
-    this._doResize.cancel();
     this.config.clearCache();
 
     if (canvas) {
@@ -1012,8 +1016,10 @@ class Chart {
     const platform = this.platform;
 
     const _add = (type, listener) => {
-      platform.addEventListener(this, type, listener);
-      listeners[type] = listener;
+      if (this.canvas && this._responsiveListeners === listeners) {
+        platform.addEventListener(this, type, listener);
+        listeners[type] = listener;
+      }
     };
     const _remove = (type, listener) => {
       if (listeners[type]) {
@@ -1023,7 +1029,7 @@ class Chart {
     };
 
     const listener = (width, height) => {
-      if (this.canvas) {
+      if (this.canvas && this.attached) {
         this.resize(width, height);
       }
     };
@@ -1047,6 +1053,9 @@ class Chart {
 
       // Stop animating and remove metasets, so when re-attached, the animations start from beginning.
       this._stop();
+      if (!this.canvas) {
+        return;
+      }
       this._resize(0, 0);
 
       _add('attach', attached);
