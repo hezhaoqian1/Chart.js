@@ -312,6 +312,7 @@ describe('Audit BUG-1 (#54 S-2 K5): mid-flight hover animation + update(none) mu
     el0 = meta.data[0];
 
     chart.setActiveElements([{datasetIndex: 0, index: 0}]);
+    chart.render();
     // Simulate animator._update(t1): ticks hover anims to completion, draws, and notifies onProgress synchronously before microtasks drain
     const t1 = Date.now() + 500;
     Chart.animator._update(t1);

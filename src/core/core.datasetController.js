@@ -1,5 +1,5 @@
 import Animations, {_animationsNeedContext} from './core.animations.js';
-import animator from './core.animator.js';
+import {_cancelAnims} from './core.animator.js';
 import defaults from './core.defaults.js';
 import {_fn} from './core.fast.js';
 import {isArray, isFinite, isNullOrUndef, isObject, valueOrDefault, resolveObjectKey, defined} from '../helpers/helpers.core.js';
@@ -273,28 +273,10 @@ function commitParsed(meta, parsed, start, count, replace, full) {
   meta._sorted = sorted;
 }
 
-/**
- * @param {any} chart
- * @param {any} [anims]
- */
-export function _pruneAnims(chart, anims) {
-  if (anims) {
-    Object.values(anims).forEach(a => a && a.cancel());
-  }
-  const entry = chart && animator._charts.get(chart);
-  if (entry && entry.items.length && !(entry.items = entry.items.filter(a => a._active)).length) {
-    entry.running = entry.initial = false;
-  }
-}
-
-function cancelSharedAnims(controller, shared = controller._sharedOptions, keep) {
-  if (shared && shared.$animations) {
-    _pruneAnims(controller.chart, shared.$animations);
-  }
-  if (!keep) {
-    controller._sharedOptions = undefined;
-  }
-}
+const updateTarget = (ctrl, target, index, props, mode) =>
+  isDirectUpdateMode(mode)
+    ? _cancelAnims(ctrl.chart, target, props)
+    : ctrl._resolveAnimations(index, mode).update(target, props);
 
 function getFastPoints(controller, styled, elements, start, end) {
   const opts = controller._sharedOptions;
@@ -482,15 +464,15 @@ export default class DatasetController {
 	 * @private
 	 */
   _destroy() {
-    const meta = this._cachedMeta;
+    const {chart, _cachedMeta: meta} = this;
     if (this._data) {
       unlistenArrayEvents(this._data, this);
     }
     if (meta._stacked) {
       clearStacks(meta);
     }
-    cancelSharedAnims(this);
-    meta._st = undefined;
+    _cancelAnims(chart, [this._sharedOptions, meta, meta.dataset, meta.data]);
+    this._sharedOptions = meta._st = undefined;
   }
 
   /**
@@ -838,12 +820,17 @@ export default class DatasetController {
 	 * @private
 	 */
   _update(mode) {
-    const meta = this._cachedMeta;
-    if (mode === 'reset') {
-      cancelSharedAnims(this, this._sharedOptions, true);
-    }
-    if (meta._ax > 1 && _isDirect(this, mode)) {
-      meta._ax = 0;
+    const {chart, _cachedMeta: meta} = this;
+    if (_isDirect(this, mode)) {
+      if (mode === 'reset') {
+        _cancelAnims(chart, this._sharedOptions);
+      }
+      if (meta._ax > 1) {
+        meta._ax = 0;
+      }
+      if (meta.$animations) {
+        _cancelAnims(chart, meta, {visible: chart.isDatasetVisible(this.index)});
+      }
     }
     this.update(mode || 'default');
     meta._clip = toClip(valueOrDefault(this.options.clip, defaultClip(meta.xScale, meta.yScale, this.getMaxOverflow())));
@@ -957,9 +944,9 @@ export default class DatasetController {
     const cache = this._cachedDataOpts;
     const cacheKey = elementType + '-' + mode;
     const cached = cache[cacheKey];
-    const sharing = this.enableOptionSharing && defined(index)
-      && this._resolveAnimations(-1, 'default')
-      && (mode === 'default' || isDirectUpdateMode(mode) || this._resolveAnimations(-1, mode));
+    const a0 = this.enableOptionSharing && defined(index) && this._resolveAnimations(-1, 'default');
+    const sharing = a0 && (mode === 'default' || isDirectUpdateMode(mode) ? a0 : this._resolveAnimations(-1, mode));
+    this._cachedMeta._na = sharing && !sharing._properties.size;
     if (cached) {
       return cloneIfNotShared(cached, sharing);
     }
@@ -1044,7 +1031,8 @@ export default class DatasetController {
     const includeOptions = this.includeOptions(mode, sharedOptions) || newlyShared;
     this.updateSharedOptions(sharedOptions, mode, firstOpts);
     if (!sharedOptions) {
-      cancelSharedAnims(this, previouslySharedOptions);
+      _cancelAnims(this.chart, previouslySharedOptions);
+      this._sharedOptions = undefined;
       meta._st = meta._ns = false;
     } else if (newlyShared) {
       if (!reset && _isDirect(this, mode)) {
@@ -1061,9 +1049,7 @@ export default class DatasetController {
 	 * @protected
 	 */
   updateElement(element, index, properties, mode) {
-    if (isDirectUpdateMode(mode)) {
-      Object.assign(element, properties);
-    } else if (this._resolveAnimations(index, mode).update(element, properties)) {
+    if (updateTarget(this, element, index, properties, mode)) {
       const meta = this._cachedMeta;
       const iScale = meta.iScale;
       if (iScale && iScale.axis in properties) {
@@ -1077,18 +1063,9 @@ export default class DatasetController {
 	 * @protected
 	 */
   updateSharedOptions(sharedOptions, mode, newOptions) {
-    if (!sharedOptions || mode === 'reset') {
-      return;
+    if (sharedOptions && mode !== 'reset') {
+      updateTarget(this, sharedOptions, undefined, newOptions, mode);
     }
-    const anims = !_isDirect(this, mode) && this._resolveAnimations(undefined, mode);
-    if (anims && (!anims._properties || anims._properties.size)) {
-      if (!anims.update(sharedOptions, newOptions) && sharedOptions.$animations) {
-        _pruneAnims(this.chart);
-      }
-      return;
-    }
-    cancelSharedAnims(this, sharedOptions, true);
-    Object.assign(sharedOptions, newOptions);
   }
 
   /**
@@ -1278,6 +1255,7 @@ export default class DatasetController {
     if (styled) {
       removed.forEach(el => styled.delete(el));
     }
+    _cancelAnims(this.chart, removed);
   }
 
   /**

@@ -1,4 +1,4 @@
-import animator from './core.animator.js';
+import animator, {_cancelAnims} from './core.animator.js';
 import Animation from './core.animation.js';
 import defaults from './core.defaults.js';
 import {isArray, isFunction, isObject} from '../helpers/helpers.core.js';
@@ -101,6 +101,7 @@ export default class Animations {
           continue;
         } else {
           animation.cancel();
+          _cancelAnims(this._chart);
         }
       }
       if (!cfg || !cfg.duration) {
@@ -125,7 +126,7 @@ export default class Animations {
   update(target, values) {
     if (this._properties.size === 0) {
       // Nothing is animated, just apply the new values.
-      Object.assign(target, values);
+      _cancelAnims(this._chart, target, values);
       return;
     }
 

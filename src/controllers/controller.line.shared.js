@@ -1,4 +1,5 @@
-import DatasetController, {_isDirect, _pruneAnims} from '../core/core.datasetController.js';
+import animator, {_cancelAnims} from '../core/core.animator.js';
+import DatasetController, {_isDirect} from '../core/core.datasetController.js';
 import {_fn} from '../core/core.fast.js';
 import {isNullOrUndef} from '../helpers/index.js';
 import {_int16Range, _limitValue, isNumber} from '../helpers/helpers.math.js';
@@ -103,6 +104,7 @@ export function updateLineDataset(ctrl, mode, keepLine) {
     options.segment = ctrlOptions.segment;
     ctrl.updateElement(line, undefined, {animated: !animationsDisabled, options}, mode);
   } else if (hasEl) {
+    _cancelAnims(chart, meta.dataset);
     delete meta.dataset;
     ctrl.datasetElementType = false;
   }
@@ -117,6 +119,31 @@ export function updateLineDataset(ctrl, mode, keepLine) {
   ctrl.updateElements(points, start, count, mode);
 }
 
+function clearPoint(chart, pt, skip, cancel, shared) {
+  if (skip) {
+    pt.skip = true;
+  }
+  if (shared && pt.options !== shared) {
+    _cancelAnims(chart, pt.options);
+    pt.options = shared;
+  }
+  if (cancel) {
+    _cancelAnims(chart, pt);
+  }
+}
+
+function clearOutside(chart, meta, points, s, e, skip, cancel, sharedOptions) {
+  const shared = (meta._fs || cancel) && sharedOptions;
+  if (skip || cancel || shared) {
+    for (let i = 0, len = points.length; i < len; ++i) {
+      if (i === s && (i = e) >= len) {
+        break;
+      }
+      clearPoint(chart, points[i], skip, cancel, shared);
+    }
+  }
+}
+
 /**
  * @param {boolean} [skipOut]
  */
@@ -128,38 +155,14 @@ export function updateLineElements(ctrl, points, start, count, mode, skipOut) {
   const e = _limitValue(start + count, s, pointsCount);
   // @ts-ignore
   const direct = _isDirect(ctrl, mode);
-  const skip = skipOut && direct && !meta._ins;
-  const shared = meta._fs && sharedOptions;
-  if (e - s !== pointsCount && (skip || shared)) {
-    const clearOutside = () => {
-      let cancelled = false;
-      for (let i = 0; i < pointsCount; ++i) {
-        if (i === s && (i = e) >= pointsCount) {
-          break;
-        }
-        const pt = points[i];
-        if (skip) {
-          pt.skip = true;
-        }
-        if (shared && pt.options !== shared) {
-          const anims = pt.options && pt.options.$animations;
-          if (anims) {
-            _pruneAnims(null, anims);
-            cancelled = true;
-          }
-          pt.options = shared;
-        }
-      }
-      if (cancelled) {
-        _pruneAnims(ctrl.chart);
-      }
-    };
-    clearOutside();
+  const hasAnims = animator.has(ctrl.chart);
+  if (e - s !== pointsCount && !meta._ins) {
+    clearOutside(ctrl.chart, meta, points, s, e, skipOut && direct, hasAnims && (direct || meta._na), sharedOptions);
   }
   if (s < e) {
     // @ts-ignore
     const parsedArr = ctrl.getParsed === DatasetController.prototype.getParsed && meta._parsed;
-    updatePoints(ctrl, meta, points, s, e, mode, direct, parsedArr, sharedOptions, includeOptions);
+    updatePoints(ctrl, meta, points, s, e, mode, direct && !hasAnims, parsedArr, sharedOptions, includeOptions);
   }
 }
 

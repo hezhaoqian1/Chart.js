@@ -1,9 +1,30 @@
 import {requestAnimFrame} from '../helpers/helpers.extras.js';
+import {isArray} from '../helpers/helpers.core.js';
 
 /**
  * @typedef { import('./core.animation.js').default } Animation
  * @typedef { import('./core.controller.js').default } Chart
  */
+
+function getAnims(animator, chart) {
+  const anims = animator._charts.get(chart);
+  if (!anims) {
+    return;
+  }
+  if (anims._d) {
+    anims._d = false;
+    if (!(anims.items = anims.items.filter(a => a._active)).length) {
+      anims.running = anims.initial = false;
+    }
+  }
+  return anims.items.length && anims;
+}
+
+function cancelMap(map, values) {
+  if (map) {
+    Object.keys(values || map).forEach(k => map[k] && map[k].cancel());
+  }
+}
 
 /**
  * Please use the module's default export which provides a singleton instance
@@ -42,8 +63,8 @@ export class Animator {
     this._running = true;
 
     this._request = requestAnimFrame.call(window, () => {
-      this._update();
       this._request = null;
+      this._update();
 
       if (this._running) {
         this._refresh();
@@ -65,6 +86,7 @@ export class Animator {
       let i = items.length - 1;
       let draw = false;
       let item;
+      anims._d = false;
 
       for (; i >= 0; --i) {
         item = items[i];
@@ -87,21 +109,25 @@ export class Animator {
 
       if (draw) {
         chart.draw();
-        this._notify(chart, anims, date, 'progress');
+        if (anims.running) {
+          this._notify(chart, anims, date, 'progress');
+        }
       }
-
-      if (!items.length) {
-        anims.running = false;
-        this._notify(chart, anims, date, 'complete');
-        anims.initial = false;
+      if (anims.running) {
+        const len = anims.items.length;
+        if (len) {
+          remaining += len;
+        } else {
+          anims.running = false;
+          this._notify(chart, anims, date, 'complete');
+          anims.initial = false;
+        }
       }
-
-      remaining += items.length;
     });
 
     this._lastDate = date;
 
-    if (remaining === 0) {
+    if (remaining === 0 && !this._request) {
       this._running = false;
     }
   }
@@ -153,8 +179,7 @@ export class Animator {
 	 * @param {Chart} chart
 	 */
   has(chart) {
-    const anims = this._charts.get(chart);
-    return !!(anims && anims.items.length);
+    return !!getAnims(this, chart);
   }
 
   /**
@@ -162,7 +187,7 @@ export class Animator {
 	 * @param {Chart} chart
 	 */
   start(chart) {
-    const anims = this._charts.get(chart);
+    const anims = getAnims(this, chart);
     if (!anims) {
       return;
     }
@@ -173,14 +198,8 @@ export class Animator {
   }
 
   running(chart) {
-    if (!this._running) {
-      return false;
-    }
-    const anims = this._charts.get(chart);
-    if (!anims || !anims.running || !anims.items.length) {
-      return false;
-    }
-    return true;
+    const anims = this._running && getAnims(this, chart);
+    return !!(anims && anims.running);
   }
 
   /**
@@ -188,17 +207,13 @@ export class Animator {
 	 * @param {Chart} chart
 	 */
   stop(chart) {
-    const anims = this._charts.get(chart);
-    if (!anims || !anims.items.length) {
+    const anims = getAnims(this, chart);
+    if (!anims) {
       return;
     }
-    const items = anims.items;
-    let i = items.length - 1;
-
-    for (; i >= 0; --i) {
-      items[i].cancel();
-    }
+    anims.items.forEach(a => a.cancel());
     anims.items = [];
+    anims.running = false;
     for (const m of chart._metasets || []) {
       if (m && m._ax) {
         m._ax = 2;
@@ -217,4 +232,30 @@ export class Animator {
 }
 
 // singleton instance
-export default /* #__PURE__ */ new Animator();
+const instance = /* #__PURE__ */ new Animator();
+
+/**
+ * @param {any} chart
+ * @param {any} [target]
+ * @param {any} [values]
+ */
+export function _cancelAnims(chart, target, values) {
+  const anims = instance._charts.get(chart);
+  if (anims && anims.items.length) {
+    anims._d = true;
+    if (isArray(target)) {
+      target.forEach(el => _cancelAnims(chart, el));
+    } else if (target) {
+      cancelMap(target.$animations, values);
+      const opts = (!values || 'options' in values) && target.options;
+      if (opts && !opts.$shared) {
+        cancelMap(opts.$animations);
+      }
+    }
+  }
+  if (values) {
+    Object.assign(target, values);
+  }
+}
+
+export default instance;
