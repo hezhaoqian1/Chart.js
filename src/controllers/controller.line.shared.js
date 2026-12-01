@@ -17,7 +17,7 @@ function getPixel(scale, fast, val, index) {
   return _int16Range(scale._startPixel + (scale._reversePixels ? 1 - d : d) * scale._length);
 }
 
-const isDirectXY = (direct, iAxis, vAxis) => direct && iAxis === 'x' && vAxis === 'y';
+const isXY = (iAxis, vAxis) => iAxis === 'x' && vAxis === 'y';
 
 function getPrevParsed(ctrl, parsedArr, checkGap, s) {
   return checkGap && s > 0 && (parsedArr ? parsedArr[s - 1] : ctrl.getParsed(s - 1));
@@ -40,9 +40,8 @@ function finishPoint(ctrl, properties, point, parsed, i, mode, segment, _dataset
     properties.raw = _dataset.data[i];
   }
   if (includeOptions) {
-    if (!sharedOptions) {
-      properties.options = ctrl.resolveDataElementOptions(i, point.active ? 'active' : mode);
-    } else if (properties.options !== sharedOptions) {
+    sharedOptions = sharedOptions || ctrl.resolveDataElementOptions(i, point.active ? 'active' : mode);
+    if (properties.options !== sharedOptions) {
       properties.options = sharedOptions;
     }
   }
@@ -60,7 +59,7 @@ function updatePoints(ctrl, meta, points, s, e, mode, direct, parsedArr, sharedO
   const reset = mode === 'reset';
   const iFast = isFastLinear(iScale);
   const vFast = isFastLinear(vScale);
-  const xy = isDirectXY(direct, iAxis, vAxis);
+  const xy = isXY(iAxis, vAxis);
   let prevParsed = getPrevParsed(ctrl, parsedArr, checkGap, s);
   let basePixel;
 

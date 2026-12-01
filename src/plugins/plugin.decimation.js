@@ -84,21 +84,9 @@ function pushMinMaxBucket(decimated, data, startIndex, lastIndex, minIndex, maxI
   // The starting point is already considered at this point, so we need to determine which
   // of the other points to add. We need to sort these points to ensure the decimated data
   // is still sorted and then ensure there are no duplicates.
-  const intermediateIndex1 = Math.min(minIndex, maxIndex);
-  const intermediateIndex2 = Math.max(minIndex, maxIndex);
-
-  if (intermediateIndex1 !== startIndex && intermediateIndex1 !== lastIndex) {
-    decimated.push({
-      ...data[intermediateIndex1],
-      x: avgX,
-    });
-  }
-  if (intermediateIndex2 !== startIndex && intermediateIndex2 !== lastIndex) {
-    decimated.push({
-      ...data[intermediateIndex2],
-      x: avgX,
-    });
-  }
+  const push = (idx) => idx !== startIndex && idx !== lastIndex && decimated.push({...data[idx], x: avgX});
+  push(Math.min(minIndex, maxIndex));
+  push(Math.max(minIndex, maxIndex));
 
   // lastIndex === startIndex will occur when a range has only 1 point which could
   // happen with very uneven data

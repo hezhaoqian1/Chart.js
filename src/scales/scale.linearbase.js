@@ -9,7 +9,7 @@ const MIN_SPACING = 1e-14;
 function isWholeStep(min, max, step) {
   const n = (max - min) / step;
   return step > 0 && n > 0 && n < Infinity
-    && almostWhole(n, Math.min(1e-3, Math.max((Math.abs(min) + Math.abs(max)) / step * 4 * Number.EPSILON, MIN_SPACING)));
+    && almostWhole(n, Math.min(1e-3, Math.max((Math.abs(min) + Math.abs(max)) / step * (2 ** -50), MIN_SPACING)));
 }
 
 /**
