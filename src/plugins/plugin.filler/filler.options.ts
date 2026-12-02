@@ -66,10 +66,11 @@ function decodeTargetIndex(firstCh, index, target, count) {
 
 export function _getTargetPixel(fill: FillTarget | ComplexFillTarget, scale: Scale): number | null {
   let pixel = null;
+  const horizontal = scale.isHorizontal && scale.isHorizontal();
   if (fill === 'start') {
-    pixel = scale.bottom;
+    pixel = horizontal ? scale.left : scale.bottom;
   } else if (fill === 'end') {
-    pixel = scale.top;
+    pixel = horizontal ? scale.right : scale.top;
   } else if (isObject(fill)) {
     pixel = scale.getPixelForValue((fill as {value: number}).value);
   } else if (scale.getBasePixel) {

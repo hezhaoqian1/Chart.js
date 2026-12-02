@@ -169,18 +169,20 @@ function clipBounds(ctx, scale, clip, bounds) {
   const {property, start, end} = bounds || {};
 
   if (property === 'x' || property === 'y') {
+    const lo = Math.min(start, end);
+    const hi = Math.max(start, end);
     let left, top, right, bottom;
 
     if (property === 'x') {
-      left = start;
+      left = lo;
       top = chartArea.top;
-      right = end;
+      right = hi;
       bottom = chartArea.bottom;
     } else {
       left = chartArea.left;
-      top = start;
+      top = lo;
       right = chartArea.right;
-      bottom = end;
+      bottom = hi;
     }
 
     ctx.beginPath();

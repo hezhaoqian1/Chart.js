@@ -54,13 +54,16 @@ export default {
     const area = chart.chartArea;
     for (let i = metasets.length - 1; i >= 0; --i) {
       const source = metasets[i].$filler;
-      if (!source) {
-        continue;
+      if (source) {
+        source.line.updateControlPoints(area, source.axis);
       }
-
-      source.line.updateControlPoints(area, source.axis);
-      if (draw && source.fill) {
-        _drawfill(chart.ctx, source, area);
+    }
+    if (draw) {
+      for (let i = metasets.length - 1; i >= 0; --i) {
+        const source = metasets[i].$filler;
+        if (_shouldApplyFill(source)) {
+          _drawfill(chart.ctx, source, area);
+        }
       }
     }
   },
