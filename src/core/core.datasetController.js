@@ -133,9 +133,44 @@ function updateTopBottom(stack, metas) {
   stack._bottom = bottom;
 }
 
-function updateStacks(controller, parsed, start = 0, count = parsed.length) {
-  const {chart, _cachedMeta: meta} = controller;
+const UNSET = {};
+
+function getSubStack(chart, meta) {
   const stacks = chart._stacks || (chart._stacks = {}); // map structure is {stackKey: {datasetIndex: value}}
+  const key = getStackKey(meta.iScale, meta.vScale, meta);
+  return stacks[key] || (stacks[key] = {});
+}
+
+function initStackKeys(meta, end) {
+  const keys = meta._sx || (meta._sx = []);
+  while (keys.length < end) {
+    keys.push(UNSET);
+  }
+  return keys;
+}
+
+function recordStaleKey(dirty, prev, index) {
+  if (prev !== UNSET && (!Number.isNaN(prev) || !Number.isNaN(index))) {
+    (dirty || (dirty = [])).push(prev);
+  }
+  return dirty;
+}
+
+function clearStaleStacks(subStack, datasetIndex, keys, dirty, metas) {
+  const live = dirty.length > 1 ? new Set(keys) : null;
+  for (let i = 0, ilen = dirty.length; i < ilen; ++i) {
+    const prev = dirty[i];
+    if (live ? !live.has(prev) : !keys.includes(prev)) {
+      clearItemStack(subStack[prev], datasetIndex, subStack, prev);
+      if (subStack[prev]) {
+        updateTopBottom(subStack[prev], metas);
+      }
+    }
+  }
+}
+
+function updateStacks(controller, parsed, start, count) {
+  const {chart, _cachedMeta: meta} = controller;
   const s = Math.max(0, start);
   const end = Math.min(start + count, parsed.length);
   if (s >= end) {
@@ -145,13 +180,19 @@ function updateStacks(controller, parsed, start = 0, count = parsed.length) {
   const {iScale, vScale, index: datasetIndex} = meta;
   const iAxis = iScale.axis;
   const vAxis = vScale.axis;
-  const key = getStackKey(iScale, vScale, meta);
-  const subStack = stacks[key] || (stacks[key] = {});
+  const subStack = getSubStack(chart, meta);
   const metas = vScale.getMatchingVisibleMetas(meta.type);
+  const keys = initStackKeys(meta, end);
+  let dirty;
 
   for (let i = s; i < end; ++i) {
     const item = parsed[i];
     const {[iAxis]: index, [vAxis]: value} = item;
+    const prev = keys[i];
+    if (prev !== index) {
+      keys[i] = index;
+      dirty = recordStaleKey(dirty, prev, index);
+    }
     const itemStacks = item._stacks || (item._stacks = {});
     const stack = itemStacks[vAxis] = subStack[index] || (subStack[index] = {});
     stack[datasetIndex] = value;
@@ -160,6 +201,9 @@ function updateStacks(controller, parsed, start = 0, count = parsed.length) {
 
     const visualValues = stack._visualValues || (stack._visualValues = {});
     visualValues[datasetIndex] = value;
+  }
+  if (dirty) {
+    clearStaleStacks(subStack, datasetIndex, keys, dirty, metas);
   }
 }
 
@@ -219,8 +263,11 @@ function clearStacks(meta, items) {
   const datasetIndex = controller.index;
   const stacks = controller.chart && controller.chart._stacks;
   const subStack = stacks && iScale && stacks[getStackKey(iScale, vScale, meta)];
-  if (subStack && !items && !controller._parsing) {
-    Object.keys(subStack).forEach(k => clearItemStack(subStack[k], datasetIndex, subStack, k));
+  if (!items) {
+    meta._sx = undefined;
+    if (subStack && !controller._parsing) {
+      Object.keys(subStack).forEach(k => clearItemStack(subStack[k], datasetIndex, subStack, k));
+    }
   }
   (items || meta._parsed).forEach(p => {
     const s = p && p._stacks;
@@ -557,7 +604,7 @@ export default class DatasetController {
 
     // if stack changed, update stack values for the whole dataset
     if (stackChanged || oldStacked !== meta._stacked) {
-      updateStacks(this, meta._parsed);
+      updateStacks(this, meta._parsed, 0, meta._parsed.length);
       meta._stacked = isStacked(meta.vScale, meta);
     }
   }
@@ -591,7 +638,6 @@ export default class DatasetController {
       meta._sorted = true;
       meta._hu = false;
       meta._un = !(opts && opts.normalized);
-      parsed = data;
     } else {
       if (isArray(data[start])) {
         parsed = this.parseArrayData(meta, data, start, count);
@@ -603,11 +649,10 @@ export default class DatasetController {
       const replace = full && parsed.length === count && meta._parsed.length <= count && parsed !== data;
       meta._un = false;
       commitParsed(meta, parsed, start, count, replace, full);
-      start = 0;
     }
 
     if (_stacked) {
-      updateStacks(this, parsed, start, count);
+      updateStacks(this, meta._parsed, start, count);
     }
   }
 
@@ -1221,6 +1266,10 @@ export default class DatasetController {
     if (this._parsing) {
       move(meta._parsed);
     }
+    if (meta._sx) {
+      move(meta._sx);
+      meta._sx.fill(UNSET, start, end);
+    }
 
     const newElements = this._newElements;
     if (newElements) {
@@ -1246,6 +1295,9 @@ export default class DatasetController {
   _removeElements(start, count) {
     const meta = this._cachedMeta;
     const data = this._data;
+    if (meta._sx) {
+      meta._sx.splice(start, count);
+    }
     if (this._parsing) {
       const removed = meta._parsed.splice(start, count);
       if (meta._stacked) {
@@ -1255,7 +1307,7 @@ export default class DatasetController {
       const removed = data && data._chartjs && data._chartjs._r;
       clearStacks(meta, removed);
       if (!removed) {
-        updateStacks(this, data);
+        updateStacks(this, data, 0, data.length);
       }
     }
     const removed = meta.data.splice(start, count);

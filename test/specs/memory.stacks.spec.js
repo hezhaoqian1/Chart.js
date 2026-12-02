@@ -226,4 +226,175 @@ describe('Stacked sliding-window chart._stacks bucket cleanup regressions', func
     expect(hasBucket(subStack, 50)).toBe(true);
     expect(hasBucket(subStack, 51)).toBe(true);
   });
+
+  it('should prune stale buckets and prevent ghost stacks on parsing:true ring-buffer in-place overwrites', function() {
+    const d0 = [];
+    const d1 = [];
+    for (let i = 0; i < 5; i++) {
+      d0.push({x: i, y: 10});
+      d1.push({x: i, y: 5});
+    }
+    const chart = window.acquireChart({
+      type: 'line',
+      data: {
+        datasets: [
+          {label: 'D0', data: d0},
+          {label: 'D1', data: d1},
+        ],
+      },
+      options: {
+        animation: false,
+        scales: {
+          x: {type: 'linear'},
+          y: {type: 'linear', stacked: true, bounds: 'data'},
+        },
+      },
+    });
+
+    const {subStack} = getSingleSubStack(chart);
+    d0[0] = {x: 5, y: 10};
+    chart.update('none');
+    expect(subStack[0][0]).toBeUndefined();
+    expect(chart.getDatasetMeta(1).data[0].y).toBeCloseTo(chart.scales.y.getPixelForValue(5), 4);
+
+    for (let f = 0; f < 100; f++) {
+      d0[f % 5] = {x: 5 + f, y: 10};
+      d1[f % 5] = {x: 5 + f, y: 5};
+      chart.update('none');
+    }
+    expect(Object.keys(subStack).length).toBe(5);
+  });
+
+  it('should prune stale buckets on parsing:false in-place x property mutation and slot replacement', function() {
+    for (const replaceObj of [false, true]) {
+      const d0 = [];
+      const d1 = [];
+      for (let i = 0; i < 5; i++) {
+        d0.push({x: i, y: 10});
+        d1.push({x: i, y: 5});
+      }
+      const chart = window.acquireChart({
+        type: 'line',
+        data: {
+          datasets: [
+            {label: 'D0', data: d0},
+            {label: 'D1', data: d1},
+          ],
+        },
+        options: {
+          animation: false,
+          parsing: false,
+          scales: {
+            x: {type: 'linear'},
+            y: {type: 'linear', stacked: true, bounds: 'data'},
+          },
+        },
+      });
+
+      const {subStack} = getSingleSubStack(chart);
+      if (replaceObj) {
+        d0[0] = {x: 5, y: 10};
+      } else {
+        d0[0].x = 5;
+      }
+      chart.update('none');
+      expect(subStack[0][0]).toBeUndefined();
+      expect(chart.getDatasetMeta(1).data[0].y).toBeCloseTo(chart.scales.y.getPixelForValue(5), 4);
+      if (!replaceObj) {
+        expect(d0[0]._stacks.y).toBe(subStack[5]);
+      }
+
+      for (let f = 0; f < 100; f++) {
+        const slot = f % 5;
+        if (replaceObj) {
+          d0[slot] = {x: 5 + f, y: 10};
+          d1[slot] = {x: 5 + f, y: 5};
+        } else {
+          d0[slot].x = 5 + f;
+          d1[slot].x = 5 + f;
+        }
+        chart.update('none');
+      }
+      expect(Object.keys(subStack).length).toBe(5);
+      releaseChart(chart);
+    }
+  });
+
+  it('should preserve live buckets and prune evicted ones on in-place left-shift sliding windows', function() {
+    for (const parsing of [true, false]) {
+      const d0 = [];
+      const d1 = [];
+      for (let i = 0; i < 6; i++) {
+        d0.push({x: i, y: 10});
+        d1.push({x: i, y: 5});
+      }
+      const chart = window.acquireChart({
+        type: 'line',
+        data: {
+          datasets: [
+            {label: 'D0', data: d0},
+            {label: 'D1', data: d1},
+          ],
+        },
+        options: {
+          animation: false,
+          parsing,
+          scales: {
+            x: {type: 'linear'},
+            y: {type: 'linear', stacked: true, bounds: 'data'},
+          },
+        },
+      });
+
+      const {subStack} = getSingleSubStack(chart);
+      for (let f = 0; f < 20; f++) {
+        for (let i = 0; i < 5; i++) {
+          d0[i] = d0[i + 1];
+          d1[i] = d1[i + 1];
+        }
+        d0[5] = {x: 6 + f, y: 10};
+        d1[5] = {x: 6 + f, y: 5};
+        chart.update('none');
+      }
+
+      expect(Object.keys(subStack).length).toBe(6);
+      expect(hasBucket(subStack, 0)).toBe(false);
+      expect(hasBucket(subStack, 20)).toBe(true);
+      expect(chart.getDatasetMeta(1).data[0].y).toBeCloseTo(chart.scales.y.getPixelForValue(15), 4);
+      releaseChart(chart);
+    }
+  });
+
+  it('should keep duplicate x entries within a dataset and refresh _top when the top dataset leaves a bucket', function() {
+    const d0 = [{x: 0, y: 10}, {x: 0, y: 20}];
+    const d1 = [{x: 0, y: 5}, {x: 1, y: 5}];
+    const chart = window.acquireChart({
+      type: 'line',
+      data: {
+        datasets: [
+          {label: 'D0', data: d0},
+          {label: 'D1', data: d1},
+        ],
+      },
+      options: {
+        animation: false,
+        scales: {
+          x: {type: 'linear'},
+          y: {type: 'linear', stacked: true, bounds: 'data'},
+        },
+      },
+    });
+
+    const {subStack} = getSingleSubStack(chart);
+    d0[0] = {x: 5, y: 30};
+    chart.update('none');
+    expect(subStack[0][0]).toBe(20);
+    expect(subStack[5][0]).toBe(30);
+
+    d1[0] = {x: 5, y: 7};
+    chart.update('none');
+    expect(subStack[0][1]).toBeUndefined();
+    expect(subStack[0]._top).toBe(0);
+    expect(subStack[5][1]).toBe(7);
+  });
 });
