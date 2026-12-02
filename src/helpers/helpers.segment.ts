@@ -1,5 +1,5 @@
 import {_angleBetween, _angleDiff, _isBetween, _normalizeAngle} from './helpers.math.js';
-import {isArray} from './helpers.core.js';
+import {isArray, isObject} from './helpers.core.js';
 import {createContext} from './helpers.options.js';
 import type {AnyObject} from '../types/basic.js';
 import type LineElementClass from '../elements/element.line.js';
@@ -286,15 +286,52 @@ function splitByStyles(line: LineElement, segments: Segment[], points: PointElem
   return doSplitByStyles(line, segments, points, segmentOptions);
 }
 
+const STYLE_KEYS = [
+  'backgroundColor',
+  'borderCapStyle',
+  'borderDash',
+  'borderDashOffset',
+  'borderJoinStyle',
+  'borderWidth',
+  'borderColor'
+] as const;
+
+const isSub = (v: unknown) => isArray(v) ? v.length > 0 && isObject(v[0]) : isObject(v);
+
+function parseFast(segmentOptions: AnyObject, chartContext: AnyObject) {
+  const proxy = segmentOptions._proxy;
+  const desc = segmentOptions._descriptors;
+  if (!proxy || !desc || (chartContext && chartContext.index !== undefined)) {
+    return null;
+  }
+  const vals: AnyObject = {};
+  const dyn: unknown[] = [];
+  for (const key of STYLE_KEYS) {
+    const raw = proxy[key];
+    if (typeof raw === 'function' && desc.isScriptable(key)) {
+      if (raw.length > 1) {
+        return null;
+      }
+      dyn.push(key, raw);
+    } else if (isSub(raw)) {
+      return null;
+    }
+    vals[key] = raw;
+  }
+  return {vals, dyn};
+}
+
 function doSplitByStyles(line: LineElement, segments: Segment[], points: PointElement[], segmentOptions?: AnyObject): Segment[] {
   const chartContext = line._chart.getContext();
-  const baseStyle = readStyle(line.options);
+  const fast = parseFast(segmentOptions, chartContext);
   const {_datasetIndex: datasetIndex, options: {spanGaps}} = line;
   const count = points.length;
   const result: Segment[] = [];
-  let prevStyle: AnyObject = baseStyle;
+  const dyn = fast && fast.dyn;
+  let prevStyle: AnyObject = fast ? fast.vals : readStyle(line.options);
+  let curStyle: AnyObject = dyn && dyn.length ? {...prevStyle} : null;
+  const segCtx = curStyle && createContext(chartContext, {type: 'segment', datasetIndex});
   let start = segments[0].start;
-  let i = start;
 
   function addStyle(s: number, e: number, l: boolean, st: AnyObject) {
     const dir = spanGaps ? -1 : 1;
@@ -310,49 +347,68 @@ function doSplitByStyles(line: LineElement, segments: Segment[], points: PointEl
       e += dir;
     }
     if (s % count !== e % count) {
-      result.push({start: s % count, end: e % count, loop: l, style: st});
-      prevStyle = st;
+      result.push({start: s % count, end: e % count, loop: l, style: segCtx ? {...st} : st});
       start = e % count;
     }
   }
 
-  for (const segment of segments) {
+  function evalEdge(prev: PointElement, pt: PointElement, p0DataIndex: number, p1DataIndex: number) {
+    if (segCtx) {
+      segCtx.p0 = prev;
+      segCtx.p1 = pt;
+      segCtx.p0DataIndex = p0DataIndex;
+      segCtx.p1DataIndex = p1DataIndex;
+      let changed = false;
+      for (let j = 0; j < dyn.length; j += 2) {
+        const key = dyn[j] as string;
+        const fn = dyn[j + 1] as (ctx: AnyObject) => unknown;
+        const val = curStyle[key] = fn(segCtx);
+        changed = changed || propChanged(key, val, prevStyle[key]);
+      }
+      return changed;
+    }
+    curStyle = readStyle(segmentOptions.setContext(createContext(chartContext, {
+      type: 'segment',
+      p0: prev,
+      p1: pt,
+      p0DataIndex,
+      p1DataIndex,
+      datasetIndex
+    })));
+    return styleChanged(curStyle, prevStyle);
+  }
+
+  function splitSegment(segment: Segment) {
     start = spanGaps ? start : segment.start;
+    if (fast && !dyn.length) {
+      if (start < segment.end) {
+        addStyle(start, segment.end, segment.loop, prevStyle);
+      }
+      return;
+    }
     let prev = points[start % count];
-    let style: AnyObject;
+    let i: number;
     for (i = start + 1; i <= segment.end; i++) {
       const pt = points[i % count];
-      style = readStyle(segmentOptions.setContext(createContext(chartContext, {
-        type: 'segment',
-        p0: prev,
-        p1: pt,
-        p0DataIndex: (i - 1) % count,
-        p1DataIndex: i % count,
-        datasetIndex
-      })));
-      if (styleChanged(style, prevStyle)) {
+      if (evalEdge(prev, pt, (i - 1) % count, i % count)) {
         addStyle(start, i - 1, segment.loop, prevStyle);
       }
       prev = pt;
-      prevStyle = style;
+      const tmp = prevStyle;
+      prevStyle = curStyle;
+      curStyle = tmp;
     }
     if (start < i - 1) {
       addStyle(start, i - 1, segment.loop, prevStyle);
     }
   }
 
+  for (const segment of segments) {
+    splitSegment(segment);
+  }
+
   return result;
 }
-
-const STYLE_KEYS = [
-  'backgroundColor',
-  'borderCapStyle',
-  'borderDash',
-  'borderDashOffset',
-  'borderJoinStyle',
-  'borderWidth',
-  'borderColor'
-] as const;
 
 function readStyle(options: AnyObject) {
   const style: AnyObject = {};
@@ -374,10 +430,10 @@ function dashChanged(a: unknown, b: unknown) {
   return false;
 }
 
+function propChanged(key: string, a: unknown, b: unknown) {
+  return a !== b && !Object.is(a, b) && (key !== 'borderDash' || dashChanged(a, b));
+}
+
 function styleChanged(style: AnyObject, prevStyle: AnyObject) {
-  return prevStyle && STYLE_KEYS.some(key => {
-    const a = style[key];
-    const b = prevStyle[key];
-    return a !== b && !Object.is(a, b) && (key !== STYLE_KEYS[2] || dashChanged(a, b));
-  });
+  return prevStyle && STYLE_KEYS.some(key => propChanged(key, style[key], prevStyle[key]));
 }

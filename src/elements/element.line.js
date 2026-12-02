@@ -9,13 +9,34 @@ import {valueOrDefault} from '../helpers/index.js';
  * @typedef { import('./element.point.js').default } PointElement
  */
 
-function setStyle(ctx, options, style = options) {
-  ctx.lineCap = valueOrDefault(style.borderCapStyle, options.borderCapStyle);
-  ctx.setLineDash(valueOrDefault(style.borderDash, options.borderDash));
-  ctx.lineDashOffset = valueOrDefault(style.borderDashOffset, options.borderDashOffset);
-  ctx.lineJoin = valueOrDefault(style.borderJoinStyle, options.borderJoinStyle);
-  ctx.lineWidth = valueOrDefault(style.borderWidth, options.borderWidth);
-  ctx.strokeStyle = valueOrDefault(style.borderColor, options.borderColor);
+const UNSET = {};
+const styleState = () => [UNSET, UNSET, UNSET, UNSET, UNSET, UNSET];
+
+function setStyle(ctx, options, style = options, prev = styleState()) {
+  let v = valueOrDefault(style.borderCapStyle, options.borderCapStyle);
+  if (prev[0] !== v) {
+    ctx.lineCap = prev[0] = v;
+  }
+  v = valueOrDefault(style.borderDash, options.borderDash);
+  if (prev[1] !== v) {
+    ctx.setLineDash(prev[1] = v);
+  }
+  v = valueOrDefault(style.borderDashOffset, options.borderDashOffset);
+  if (prev[2] !== v) {
+    ctx.lineDashOffset = prev[2] = v;
+  }
+  v = valueOrDefault(style.borderJoinStyle, options.borderJoinStyle);
+  if (prev[3] !== v) {
+    ctx.lineJoin = prev[3] = v;
+  }
+  v = valueOrDefault(style.borderWidth, options.borderWidth);
+  if (prev[4] !== v) {
+    ctx.lineWidth = prev[4] = v;
+  }
+  v = valueOrDefault(style.borderColor, options.borderColor);
+  if (prev[5] !== v) {
+    ctx.strokeStyle = prev[5] = v;
+  }
 }
 
 function lineTo(ctx, previous, target) {
@@ -223,11 +244,17 @@ function strokePathWithCache(ctx, line, start, count) {
 function strokePathDirect(ctx, line, start, count) {
   const {segments, options} = line;
   const segmentMethod = _getSegmentMethod(line);
+  const end = start + count - 1;
+  const params = {start, end};
+  const prev = styleState();
 
   for (const segment of segments) {
-    setStyle(ctx, options, segment.style);
+    if (start <= end && !segment.loop && segment.start <= segment.end && (segment.end < start || segment.start > end)) {
+      continue;
+    }
+    setStyle(ctx, options, segment.style, prev);
     ctx.beginPath();
-    if (segmentMethod(ctx, line, segment, {start, end: start + count - 1})) {
+    if (segmentMethod(ctx, line, segment, params)) {
       ctx.closePath();
     }
     ctx.stroke();
