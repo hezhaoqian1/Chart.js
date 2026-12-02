@@ -1,6 +1,7 @@
 import {_limitValue, _lookupByKey, isArray, isFinite, resolve} from '../helpers/index.js';
 
-const isFinitePoint = (pt) => pt && isFinite(pt.x) && isFinite(pt.y);
+const hasFiniteX = (pt) => pt && isFinite(pt.x);
+const isFinitePoint = (pt) => hasFiniteX(pt) && isFinite(pt.y);
 
 function lttbNextIndex(data, a, rangeOffs, rangeTo, avgEnd) {
   let avgX = 0;
@@ -82,9 +83,13 @@ function pushMinMaxBucket(decimated, data, startIndex, lastIndex, minIndex, maxI
   // The starting point is already considered at this point, so we need to determine which
   // of the other points to add. We need to sort these points to ensure the decimated data
   // is still sorted and then ensure there are no duplicates.
-  const push = (idx) => idx !== startIndex && idx !== lastIndex && decimated.push({...data[idx], x: avgX});
-  push(Math.min(minIndex, maxIndex));
-  push(Math.max(minIndex, maxIndex));
+  const push = (idx) => idx > startIndex && idx < lastIndex && decimated.push({...data[idx], x: avgX});
+  const lo = Math.min(minIndex, maxIndex);
+  const hi = Math.max(minIndex, maxIndex);
+  push(lo);
+  if (hi !== lo) {
+    push(hi);
+  }
 
   // lastIndex === startIndex will occur when a range has only 1 point which could
   // happen with very uneven data
@@ -94,54 +99,71 @@ function pushMinMaxBucket(decimated, data, startIndex, lastIndex, minIndex, maxI
   }
 }
 
-function minMaxDecimation(data, start, count, availableWidth) {
+function decimateMinMax(data, first, last, xMin, dx, availableWidth) {
   const decimated = [];
-  if (count <= 0) {
-    return decimated;
-  }
   let avgX = 0;
   let countX = 0;
-  let i, point, y, prevX, minIndex, maxIndex, startIndex, minY, maxY;
-  const endIndex = start + count - 1;
+  let i, point, prevX, minIndex, maxIndex, startIndex, lastIndex, minY, maxY;
 
-  const xMin = data[start].x;
-  const dx = data[endIndex].x - xMin;
-
-  for (i = start; i <= endIndex; ++i) {
+  for (i = first; i <= last; ++i) {
     point = data[i];
-    y = point.y;
+    if (!hasFiniteX(point)) {
+      continue;
+    }
     const truncX = ((point.x - xMin) / dx * availableWidth) | 0;
 
     if (truncX === prevX) {
-      // Determine `minY` / `maxY` and `avgX` while we stay within same x-position
-      if (y < minY) {
-        minY = y;
-        minIndex = i;
-      } else if (y > maxY) {
-        maxY = y;
-        maxIndex = i;
-      }
       // For first point in group, countX is `0`, so average will be `x` / 1.
       // Use point.x here because we're computing the average data `x` value
       avgX = (countX * avgX + point.x) / ++countX;
     } else {
       // Push up to 4 points, 3 for the last interval and the first point for this interval
-      if (i > start) {
-        pushMinMaxBucket(decimated, data, startIndex, i - 1, minIndex, maxIndex, avgX);
+      if (i > first) {
+        pushMinMaxBucket(decimated, data, startIndex, lastIndex, minIndex, maxIndex, avgX);
       }
 
       // Start of the new interval
       decimated.push(point);
       prevX = truncX;
-      countX = 0;
-      minY = maxY = y;
-      minIndex = maxIndex = startIndex = i;
+      avgX = countX = 0;
+      minY = Infinity;
+      maxY = -Infinity;
+      minIndex = maxIndex = -1;
+      startIndex = i;
     }
+
+    if (isFinite(point.y)) {
+      if (point.y < minY) {
+        minY = point.y;
+        minIndex = i;
+      }
+      if (point.y > maxY) {
+        maxY = point.y;
+        maxIndex = i;
+      }
+    }
+    lastIndex = i;
   }
 
-  pushMinMaxBucket(decimated, data, startIndex, endIndex, minIndex, maxIndex, avgX);
+  pushMinMaxBucket(decimated, data, startIndex, lastIndex, minIndex, maxIndex, avgX);
 
   return decimated;
+}
+
+function minMaxDecimation(data, start, count, availableWidth) {
+  let first = start;
+  let last = start + count - 1;
+  while (first <= last && !hasFiniteX(data[first])) {
+    first++;
+  }
+  if (first > last) {
+    return [];
+  }
+  while (!hasFiniteX(data[last])) {
+    last--;
+  }
+  const xMin = data[first].x;
+  return decimateMinMax(data, first, last, xMin, data[last].x - xMin, availableWidth);
 }
 
 function cleanDecimatedDataset(dataset) {

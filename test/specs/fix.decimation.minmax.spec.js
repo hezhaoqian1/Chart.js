@@ -272,4 +272,124 @@ describe('Plugin.decimation min-max sliding-window and trailing-bucket fixes', f
       expect(decimated[i].x).toBeGreaterThanOrEqual(decimated[i - 1].x);
     }
   });
+
+  it('should not throw or collapse when leading or trailing points are null or have non-finite x', function() {
+    const withNulls = [];
+    for (let i = 0; i < 40; i++) {
+      withNulls.push({x: i, y: 10});
+    }
+    withNulls[0] = null;
+    withNulls[39] = null;
+    withNulls[12].y = 500;
+    withNulls[25].y = -300;
+
+    let chart1;
+    expect(() => {
+      chart1 = createMinMaxChart(withNulls);
+    }).not.toThrow();
+    const d1 = chart1.data.datasets[0].data;
+    expect(d1.length).toBeGreaterThan(2);
+    expect(d1.every(p => p && Number.isFinite(p.x))).toBe(true);
+    expect(d1.some(p => p.y === 500)).toBe(true);
+    expect(d1.some(p => p.y === -300)).toBe(true);
+    for (let i = 1; i < d1.length; i++) {
+      expect(d1[i].x).toBeGreaterThanOrEqual(d1[i - 1].x);
+    }
+    releaseChart(chart1);
+
+    const withNaNX = [];
+    for (let i = 0; i < 40; i++) {
+      withNaNX.push({x: i, y: 10});
+    }
+    withNaNX[0] = {x: NaN, y: 10};
+    withNaNX[39] = {x: NaN, y: 10};
+    withNaNX[12].y = 500;
+    withNaNX[25].y = -300;
+
+    const chart2 = createMinMaxChart(withNaNX);
+    const d2 = chart2.data.datasets[0].data;
+    expect(d2.every(p => p && Number.isFinite(p.x))).toBe(true);
+    expect(d2.some(p => p.y === 500)).toBe(true);
+    expect(d2.some(p => p.y === -300)).toBe(true);
+    for (let i = 1; i < d2.length; i++) {
+      expect(d2[i].x).toBeGreaterThanOrEqual(d2[i - 1].x);
+    }
+  });
+
+  it('should preserve extrema without duplicating when a bucket starts with non-finite y and has a single finite extremum', function() {
+    const rawData = [];
+    for (let i = 0; i <= 200; i++) {
+      rawData.push({x: i, y: 10});
+    }
+    rawData[40].y = NaN;
+    rawData[41].y = 500;
+    rawData[42].y = NaN;
+    rawData[43].y = NaN;
+
+    const chart = createMinMaxChart(rawData);
+    const decimated = chart.data.datasets[0].data;
+    expect(decimated.filter(p => p.y === 500).length).toBe(1);
+    for (let i = 1; i < decimated.length; i++) {
+      expect(decimated[i].x).toBeGreaterThanOrEqual(decimated[i - 1].x);
+    }
+  });
+
+  it('should ignore y: null gaps instead of coercing them to 0 and swallowing real extrema', function() {
+    const rawData = [];
+    for (let i = 0; i <= 200; i++) {
+      rawData.push({x: i, y: 1000});
+    }
+    rawData[41].y = null;
+    rawData[42].y = 950;
+
+    const chart = createMinMaxChart(rawData);
+    const decimated = chart.data.datasets[0].data;
+    expect(decimated.some(p => p.y === 950)).toBe(true);
+    expect(decimated.some(p => p.y === null && p.x > 40 && p.x < 43)).toBe(false);
+  });
+
+  it('should not poison subsequent bucket avgX via 0 * NaN when an interior point has NaN x', function() {
+    const rawData = [];
+    for (let i = 0; i < 100; i++) {
+      rawData.push({x: i, y: 10});
+    }
+    rawData[1] = {x: NaN, y: 10};
+    rawData[51].y = 500;
+    rawData[52].y = -300;
+
+    const chart = createMinMaxChart(rawData);
+    const decimated = chart.data.datasets[0].data;
+    expect(decimated.every(p => p && Number.isFinite(p.x))).toBe(true);
+    expect(decimated.some(p => p.y === 500)).toBe(true);
+    expect(decimated.some(p => p.y === -300)).toBe(true);
+    for (let i = 1; i < decimated.length; i++) {
+      expect(decimated[i].x).toBeGreaterThanOrEqual(decimated[i - 1].x);
+    }
+  });
+
+  it('should degrade safely when all points are non-finite or only a single finite point exists', function() {
+    const allNull = new Array(30).fill(null);
+    let chart1;
+    expect(() => {
+      chart1 = createMinMaxChart(allNull);
+    }).not.toThrow();
+    expect(chart1.data.datasets[0].data).toEqual([]);
+    releaseChart(chart1);
+
+    const singleFinite = new Array(30).fill(null).map((_, i) => (i === 15 ? {x: 50, y: 42} : {x: NaN, y: NaN}));
+    const chart2 = createMinMaxChart(singleFinite);
+    expect(chart2.data.datasets[0].data).toEqual([{x: 50, y: 42}]);
+    releaseChart(chart2);
+
+    const allBadY = new Array(30).fill(null).map((_, i) => ({x: i, y: i % 2 ? NaN : null}));
+    let chart3;
+    expect(() => {
+      chart3 = createMinMaxChart(allBadY);
+    }).not.toThrow();
+    const d3 = chart3.data.datasets[0].data;
+    expect(d3.every(p => p && Number.isFinite(p.x))).toBe(true);
+    for (let i = 1; i < d3.length; i++) {
+      expect(d3[i].x).toBeGreaterThanOrEqual(d3[i - 1].x);
+    }
+  });
 });
