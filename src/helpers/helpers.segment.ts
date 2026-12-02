@@ -1,6 +1,7 @@
 import {_angleBetween, _angleDiff, _isBetween, _normalizeAngle} from './helpers.math.js';
 import {isArray, isObject} from './helpers.core.js';
 import {createContext} from './helpers.options.js';
+import {_ctxCache} from '../core/core.fast.js';
 import type {AnyObject} from '../types/basic.js';
 import type LineElementClass from '../elements/element.line.js';
 import type PointElementClass from '../elements/element.point.js';
@@ -298,6 +299,81 @@ const STYLE_KEYS = [
 
 const isSub = (v: unknown) => isArray(v) ? v.length > 0 && isObject(v[0]) : isObject(v);
 
+function createOptsProxy(resolve: () => AnyObject) {
+  return new Proxy({}, {
+    get: (_t, prop) => {
+      const opts = resolve();
+      return Reflect.get(opts, prop, opts);
+    },
+    has: (_t, prop) => Reflect.has(resolve(), prop),
+    ownKeys: () => Reflect.ownKeys(resolve()),
+    getOwnPropertyDescriptor: (_t, prop) => Reflect.getOwnPropertyDescriptor(resolve(), prop)
+  });
+}
+
+function seedCache(cache: AnyObject, dyn: unknown[], style: AnyObject, idx: number) {
+  for (let k = 0; k < idx; k += 2) {
+    const key = dyn[k] as string;
+    cache[key] = style[key];
+  }
+  if (idx >= 0) {
+    cache._stack = new Set([dyn[idx]]);
+  }
+}
+
+function createSegmentOpts(segmentOptions: AnyObject, segCtx: AnyObject, dyn: unknown[]) {
+  let edgeResolved: AnyObject | null = null;
+  let edgeOpts: AnyObject | null = null;
+  let edgeCache: AnyObject | null = null;
+  let curStyle: AnyObject = null;
+  let curIdx = -1;
+
+  function resolve() {
+    if (!edgeResolved) {
+      edgeResolved = segmentOptions.setContext(segCtx);
+      edgeOpts = edgeResolved._subProxy || edgeResolved;
+      if (edgeOpts === edgeResolved) {
+        edgeCache = edgeResolved[_ctxCache as unknown as string];
+        if (edgeCache) {
+          seedCache(edgeCache, dyn, curStyle, curIdx);
+        }
+      }
+    }
+    return edgeOpts;
+  }
+
+  const proxy = createOptsProxy(resolve);
+  return {
+    get used() {
+      return !!edgeResolved;
+    },
+    evalKey(style: AnyObject, idx: number, key: string, fn: (ctx: AnyObject, opts: AnyObject) => unknown) {
+      if (edgeResolved) {
+        return edgeResolved[key];
+      }
+      curStyle = style;
+      curIdx = idx;
+      let ok = false;
+      let val: unknown;
+      try {
+        val = fn(segCtx, proxy);
+        ok = true;
+      } finally {
+        curIdx = -1;
+        if (edgeCache) {
+          if (edgeCache._stack) {
+            edgeCache._stack.delete(key);
+          }
+          if (ok) {
+            edgeCache[key] = val;
+          }
+        }
+      }
+      return val;
+    }
+  };
+}
+
 function parseFast(segmentOptions: AnyObject, chartContext: AnyObject) {
   const proxy = segmentOptions._proxy;
   const desc = segmentOptions._descriptors;
@@ -331,6 +407,7 @@ function doSplitByStyles(line: LineElement, segments: Segment[], points: PointEl
   let prevStyle: AnyObject = fast ? fast.vals : readStyle(line.options);
   let curStyle: AnyObject = dyn && dyn.length ? {...prevStyle} : null;
   const segCtx = curStyle && createContext(chartContext, {type: 'segment', datasetIndex});
+  const segOpts = segCtx && createSegmentOpts(segmentOptions, segCtx, dyn);
   let start = segments[0].start;
 
   function addStyle(s: number, e: number, l: boolean, st: AnyObject) {
@@ -353,7 +430,7 @@ function doSplitByStyles(line: LineElement, segments: Segment[], points: PointEl
   }
 
   function evalEdge(prev: PointElement, pt: PointElement, p0DataIndex: number, p1DataIndex: number) {
-    if (segCtx) {
+    if (segCtx && !segOpts.used) {
       segCtx.p0 = prev;
       segCtx.p1 = pt;
       segCtx.p0DataIndex = p0DataIndex;
@@ -361,8 +438,8 @@ function doSplitByStyles(line: LineElement, segments: Segment[], points: PointEl
       let changed = false;
       for (let j = 0; j < dyn.length; j += 2) {
         const key = dyn[j] as string;
-        const fn = dyn[j + 1] as (ctx: AnyObject) => unknown;
-        const val = curStyle[key] = fn(segCtx);
+        const fn = dyn[j + 1] as (ctx: AnyObject, opts: AnyObject) => unknown;
+        const val = curStyle[key] = segOpts.evalKey(curStyle, j, key, fn);
         changed = changed || propChanged(key, val, prevStyle[key]);
       }
       return changed;

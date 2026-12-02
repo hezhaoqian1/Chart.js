@@ -57,7 +57,7 @@ describe('W2a dynamic segment styling fast path and differential LineElement.dra
       expect(seenCtxs.size).toBe(1);
       // Measure LineElement.draw directly (excluding Scale.drawGrid setLineDash calls)
       setDashSpy.mockClear();
-      line.draw(chart.ctx, chart.chartArea);
+      line.draw(chart.ctx, chart.chartArea, 0, N);
       // Differential setStyle must skip redundant setLineDash calls across consecutive solid segments
       expect(setDashSpy.mock.calls.length).toBeLessThan(fastSegments.length);
     } finally {
@@ -65,11 +65,16 @@ describe('W2a dynamic segment styling fast path and differential LineElement.dra
     }
 
     // Compare against genuine slow path forced via 2-arg callback (raw.length > 1)
+    const seenSlowCtxs = new Set();
     chart.data.datasets[0].segment = {
-      borderColor: (ctx, opts) => opts && ctx.p0.parsed.y > ctx.p1.parsed.y ? '#ef4444' : '#2563eb',
+      borderColor: (ctx, opts) => {
+        seenSlowCtxs.add(ctx);
+        return opts && ctx.p0.parsed.y > ctx.p1.parsed.y ? '#ef4444' : '#2563eb';
+      },
       borderDash: (ctx, opts) => opts && ctx.p1.parsed.y > 75 ? [6, 4] : undefined,
     };
     chart.update('none');
+    expect(seenSlowCtxs.size).toBe(N - 1);
     const slowLine = chart.getDatasetMeta(0).dataset;
     const slowSegments = slowLine.segments.map(s => ({
       start: s.start,
@@ -261,5 +266,300 @@ describe('W2a dynamic segment styling fast path and differential LineElement.dra
       }
     }
     expect(stackDiff).toBe(0);
+  });
+
+  it('should provide resolved options to default-param, destructured-default, and rest-param segment callbacks (fn.length <= 1)', function() {
+    // 1. Destructured default param (fn.length === 1) reading sibling dynamic option without double-invoking it
+    const bwSpy = vi.fn(() => 6);
+    const chartDestruct = acquireChart({
+      type: 'line',
+      data: {
+        labels: ['a', 'b', 'c', 'd', 'e'],
+        datasets: [{
+          data: [10, 20, 15, 25, 18],
+          pointRadius: 0,
+          segment: {
+            borderWidth: bwSpy,
+            borderColor: (_ctx, {borderWidth} = {}) => borderWidth > 4 ? '#16a34a' : '#dc2626'
+          }
+        }]
+      },
+      options: {animation: false}
+    });
+    const segsDestruct = chartDestruct.getDatasetMeta(0).dataset.segments;
+    expect(segsDestruct.length).toBe(1);
+    expect(segsDestruct[0].style.borderColor).toBe('#16a34a');
+    expect(segsDestruct[0].style.borderWidth).toBe(6);
+    expect(bwSpy).toHaveBeenCalledTimes(4);
+    releaseChart(chartDestruct);
+
+    // 2. Rest-parameter / wrapper callback (fn.length === 0) must receive options as args[1] without throwing
+    const restChart = acquireChart({
+      type: 'line',
+      data: {
+        labels: ['a', 'b', 'c', 'd'],
+        datasets: [{
+          data: [10, 20, 15, 25],
+          pointRadius: 0,
+          segment: {
+            borderWidth: () => 6,
+            borderColor: (...args) => args.length === 2 && args[1].borderWidth > 4 ? '#16a34a' : '#dc2626'
+          }
+        }]
+      },
+      options: {animation: false}
+    });
+    const segsRest = restChart.getDatasetMeta(0).dataset.segments;
+    expect(segsRest.length).toBe(1);
+    expect(segsRest[0].style.borderColor).toBe('#16a34a');
+    releaseChart(restChart);
+
+    // 3. Conditional mid-series options access (fn.length === 1) switches cleanly and matches 2-arg oracle bit-for-bit
+    const condChart = acquireChart({
+      type: 'line',
+      data: {
+        labels: ['a', 'b', 'c', 'd', 'e', 'f'],
+        datasets: [{
+          data: [10, 20, 15, 30, 12, 28],
+          pointRadius: 0,
+          segment: {
+            borderWidth: (ctx) => ctx.p1DataIndex >= 3 ? 6 : 2,
+            borderColor: (ctx, opts = {}) => ctx.p1DataIndex >= 3
+              ? (opts.borderWidth > 4 ? '#16a34a' : '#dc2626')
+              : '#2563eb'
+          }
+        }]
+      },
+      options: {animation: false}
+    });
+    condChart.draw();
+    const condFastSegs = condChart.getDatasetMeta(0).dataset.segments.map(s => ({
+      start: s.start,
+      end: s.end,
+      loop: s.loop,
+      style: Object.assign({}, s.style)
+    }));
+    const condFastPx = new Uint8ClampedArray(condChart.ctx.getImageData(0, 0, condChart.canvas.width, condChart.canvas.height).data);
+
+    condChart.data.datasets[0].segment = {
+      borderWidth: (ctx, opts) => opts && ctx.p1DataIndex >= 3 ? 6 : 2,
+      borderColor: (ctx, opts) => ctx.p1DataIndex >= 3
+        ? (opts.borderWidth > 4 ? '#16a34a' : '#dc2626')
+        : '#2563eb'
+    };
+    condChart.update('none');
+    const condSlowSegs = condChart.getDatasetMeta(0).dataset.segments.map(s => ({
+      start: s.start,
+      end: s.end,
+      loop: s.loop,
+      style: Object.assign({}, s.style)
+    }));
+    const condSlowPx = new Uint8ClampedArray(condChart.ctx.getImageData(0, 0, condChart.canvas.width, condChart.canvas.height).data);
+    expect(condFastSegs).toEqual(condSlowSegs);
+    expect(condFastSegs[0].style.borderColor).toBe('#2563eb');
+    expect(condFastSegs[1].style.borderColor).toBe('#16a34a');
+    let condDiff = 0;
+    for (let i = 0; i < condFastPx.length; i++) {
+      if (condFastPx[i] !== condSlowPx[i]) {
+        condDiff++;
+      }
+    }
+    expect(condDiff).toBe(0);
+    releaseChart(condChart);
+
+    // 4. Forward cross-key dependency (earlier STYLE_KEY reading later dynamic STYLE_KEY) evaluates each callback once
+    const bcSpy = vi.fn(() => '#16a34a');
+    const fwdChart = acquireChart({
+      type: 'line',
+      data: {
+        labels: ['a', 'b', 'c'],
+        datasets: [{
+          data: [10, 20, 15],
+          pointRadius: 0,
+          segment: {
+            backgroundColor: (_ctx, opts = {}) => opts.borderColor,
+            borderColor: bcSpy
+          }
+        }]
+      },
+      options: {animation: false}
+    });
+    const segsFwd = fwdChart.getDatasetMeta(0).dataset.segments;
+    expect(segsFwd[0].style.backgroundColor).toBe('#16a34a');
+    expect(segsFwd[0].style.borderColor).toBe('#16a34a');
+    expect(bcSpy).toHaveBeenCalledTimes(2);
+    releaseChart(fwdChart);
+
+    // 5. Self-recursion via default-param options preserves Recursion detected error
+    expect(() => acquireChart({
+      type: 'line',
+      data: {
+        labels: ['a', 'b'],
+        datasets: [{
+          data: [10, 20],
+          pointRadius: 0,
+          segment: {
+            borderColor: (_ctx, opts = {}) => opts.borderColor
+          }
+        }]
+      },
+      options: {animation: false}
+    })).toThrow(/Recursion detected/);
+  });
+
+  it('should synchronize transition-edge cache, cross-key dependencies, mutual recursion, and frozen segment proxies', function() {
+    // 6. 3-chain transitive dependency (cap -> width -> color) invokes each callback once per edge
+    const cap3 = vi.fn((_ctx, opts = {}) => opts.borderWidth > 4 ? 'round' : 'butt');
+    const width3 = vi.fn((_ctx, opts = {}) => opts.borderColor === '#16a34a' ? 6 : 2);
+    const color3 = vi.fn(() => '#16a34a');
+    const chart3Chain = acquireChart({
+      type: 'line',
+      data: {
+        labels: ['a', 'b', 'c'],
+        datasets: [{
+          data: [10, 20, 15],
+          pointRadius: 0,
+          segment: {borderCapStyle: cap3, borderWidth: width3, borderColor: color3}
+        }]
+      },
+      options: {animation: false}
+    });
+    const segs3 = chart3Chain.getDatasetMeta(0).dataset.segments;
+    expect(segs3[0].style.borderCapStyle).toBe('round');
+    expect(segs3[0].style.borderWidth).toBe(6);
+    expect(segs3[0].style.borderColor).toBe('#16a34a');
+    expect(cap3).toHaveBeenCalledTimes(2);
+    expect(width3).toHaveBeenCalledTimes(2);
+    expect(color3).toHaveBeenCalledTimes(2);
+    // Post-call inspection of captured opts proxy must return cached value, not spurious Recursion detected
+    expect(() => cap3.mock.calls[0][1].borderCapStyle).not.toThrow();
+    expect(cap3.mock.calls[0][1].borderCapStyle).toBe('round');
+    releaseChart(chart3Chain);
+
+    // 7. Pre-key + post-key cross-read (bg independent; bw -> bc -> bg) and custom helper property -> no re-eval
+    let bgCalls = 0;
+    const crossChart = acquireChart({
+      type: 'line',
+      data: {
+        labels: ['a', 'b', 'c'],
+        datasets: [{
+          data: [10, 20, 15],
+          pointRadius: 0,
+          segment: {
+            backgroundColor: () => (++bgCalls === 1 ? 'first' : 'second'),
+            borderWidth: (_ctx, opts = {}) => opts.borderColor === 'first-color' ? 6 : 2,
+            borderColor: (_ctx, opts = {}) => opts.backgroundColor + '-color'
+          }
+        }]
+      },
+      options: {animation: false}
+    });
+    const crossSegs = crossChart.getDatasetMeta(0).dataset.segments;
+    expect(crossSegs[0].style.backgroundColor).toBe('first');
+    expect(crossSegs[0].style.borderWidth).toBe(6);
+    expect(crossSegs[0].style.borderColor).toBe('first-color');
+    expect(bgCalls).toBe(2);
+    releaseChart(crossChart);
+
+    const helperBwSpy = vi.fn(() => 6);
+    const customChart = acquireChart({
+      type: 'line',
+      data: {
+        labels: ['a', 'b', 'c'],
+        datasets: [{
+          data: [10, 20, 15],
+          pointRadius: 0,
+          segment: {
+            helper: (_ctx, opts = {}) => opts.borderWidth,
+            borderWidth: helperBwSpy,
+            borderColor: (_ctx, opts = {}) => opts.helper > 4 ? '#16a34a' : '#dc2626'
+          }
+        }]
+      },
+      options: {animation: false}
+    });
+    expect(customChart.getDatasetMeta(0).dataset.segments[0].style.borderColor).toBe('#16a34a');
+    expect(helperBwSpy).toHaveBeenCalledTimes(2);
+    releaseChart(customChart);
+
+    // 8. Conditional mutual recursion (bg <-> bc) must throw on 1st call instead of escaping via re-entry
+    let mutCalls = 0;
+    expect(() => acquireChart({
+      type: 'line',
+      data: {
+        labels: ['a', 'b'],
+        datasets: [{
+          data: [10, 20],
+          pointRadius: 0,
+          segment: {
+            backgroundColor: (_ctx, opts = {}) => (++mutCalls === 1 ? opts.borderColor : 'escaped'),
+            borderColor: (_ctx, opts = {}) => opts.backgroundColor
+          }
+        }]
+      },
+      options: {animation: false}
+    })).toThrow(/Recursion detected: backgroundColor->borderColor->backgroundColor/);
+    expect(mutCalls).toBe(1);
+
+    // 9. Frozen segment ('in' + property read) and normal segment Object.keys / destructuring rest work cleanly
+    const frozenSeg = Object.freeze({
+      borderWidth: () => 6,
+      borderColor: (_ctx, opts = {}) => ('borderWidth' in opts && opts.borderWidth > 4) ? '#16a34a' : '#dc2626'
+    });
+    const frozenChart = acquireChart({
+      type: 'line',
+      data: {
+        labels: ['a', 'b', 'c'],
+        datasets: [{data: [10, 20, 15], pointRadius: 0, segment: frozenSeg}]
+      },
+      options: {animation: false}
+    });
+    expect(frozenChart.getDatasetMeta(0).dataset.segments[0].style.borderColor).toBe('#16a34a');
+    releaseChart(frozenChart);
+
+    // 10. Forward (bg -> bc -> bw) and backward (dash <- bc <- bw) transitive dependencies invoke each callback once per edge
+    const bw3a = vi.fn(() => 6);
+    const chart3a = acquireChart({
+      type: 'line',
+      data: {
+        labels: ['a', 'b', 'c'],
+        datasets: [{
+          data: [10, 20, 15],
+          pointRadius: 0,
+          segment: {
+            backgroundColor: (_ctx, opts = {}) => Object.keys(opts).includes('borderColor') ? opts.borderColor : 'none',
+            borderWidth: bw3a,
+            borderColor: (_ctx, opts = {}) => opts.borderWidth > 4 ? '#16a34a' : '#dc2626'
+          }
+        }]
+      },
+      options: {animation: false}
+    });
+    const seg3a = chart3a.getDatasetMeta(0).dataset.segments[0].style;
+    expect(seg3a.backgroundColor).toBe('#16a34a');
+    expect(seg3a.borderColor).toBe('#16a34a');
+    expect(bw3a).toHaveBeenCalledTimes(2);
+    releaseChart(chart3a);
+
+    const dash3b = vi.fn(() => [4, 2]);
+    const chart3b = acquireChart({
+      type: 'line',
+      data: {
+        labels: ['a', 'b', 'c'],
+        datasets: [{
+          data: [10, 20, 15],
+          pointRadius: 0,
+          segment: {
+            borderDash: dash3b,
+            borderWidth: (_ctx, opts = {}) => opts.borderColor === '#16a34a' ? 6 : 2,
+            borderColor: (_ctx, opts = {}) => opts.borderDash && opts.borderDash.length ? '#16a34a' : '#dc2626'
+          }
+        }]
+      },
+      options: {animation: false}
+    });
+    expect(chart3b.getDatasetMeta(0).dataset.segments[0].style.borderWidth).toBe(6);
+    expect(dash3b).toHaveBeenCalledTimes(2);
+    releaseChart(chart3b);
   });
 });

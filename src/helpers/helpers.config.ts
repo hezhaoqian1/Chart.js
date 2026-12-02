@@ -11,6 +11,7 @@ import type {
   ContextProxy
 } from './helpers.config.types.js';
 import {isArray, isFunction, isObject, resolveObjectKey, _capitalize} from './helpers.core.js';
+import {_ctxCache} from '../core/core.fast.js';
 
 export * from './helpers.config.types.js';
 
@@ -143,6 +144,9 @@ export function _attachContext<
     get(target, prop: string, receiver) {
       if (_isCached(target, prop)) {
         return target[prop];
+      }
+      if (prop === _ctxCache as unknown as string) {
+        return target;
       }
       return _cache(target, prop, _resolveWithContext(target, prop, receiver));
     },
