@@ -1,5 +1,4 @@
 import {almostEquals, distanceBetweenPoints, sign} from './helpers.math.js';
-import {_isPointInArea} from './helpers.canvas.js';
 import type {ChartArea} from '../types/index.js';
 import type {SplinePoint} from '../types/geometric.js';
 
@@ -7,7 +6,6 @@ const EPSILON = Number.EPSILON || 1e-14;
 
 type OptionalSplinePoint = SplinePoint | false
 const getPoint = (points: SplinePoint[], i: number): OptionalSplinePoint => i < points.length && !points[i].skip && points[i];
-const getValueAxis = (indexAxis: 'x' | 'y') => indexAxis === 'x' ? 'y' : 'x';
 
 export function splineCurve(
   firstPoint: SplinePoint,
@@ -51,65 +49,172 @@ export function splineCurve(
   };
 }
 
-/**
- * Adjust tangents to ensure monotonic properties
- */
-function monotoneAdjust(points: SplinePoint[], deltaK: number[], mK: number[]) {
-  const pointsLen = points.length;
+function capControlPoint(pt: number, min: number, max: number) {
+  return Math.max(Math.min(pt, max), min);
+}
 
-  let alphaK: number, betaK: number, tauK: number, squaredMagnitude: number, pointCurrent: OptionalSplinePoint;
-  let pointAfter = getPoint(points, 0);
-  for (let i = 0; i < pointsLen - 1; ++i) {
-    pointCurrent = pointAfter;
-    pointAfter = getPoint(points, i + 1);
-    if (!pointCurrent || !pointAfter) {
+function isInArea(pt: SplinePoint, area?: ChartArea) {
+  return !!area && pt.x > area.left - 0.5 && pt.x < area.right + 0.5 && pt.y > area.top - 0.5 && pt.y < area.bottom + 0.5;
+}
+
+function writeCp1(pt: SplinePoint, x: number, y: number, cap: boolean, area?: ChartArea) {
+  pt.cp1x = cap ? capControlPoint(x, area.left, area.right) : x;
+  pt.cp1y = cap ? capControlPoint(y, area.top, area.bottom) : y;
+}
+
+function writeCp2(pt: SplinePoint, x: number, y: number, cap: boolean, area?: ChartArea) {
+  pt.cp2x = cap ? capControlPoint(x, area.left, area.right) : x;
+  pt.cp2y = cap ? capControlPoint(y, area.top, area.bottom) : y;
+}
+
+function monotoneSlope(di: number, dv: number) {
+  return di !== 0 ? dv / di : 0;
+}
+
+function initTangent(dPrev: number, dNext: number, hasNext: boolean) {
+  if (!hasNext) {
+    return dPrev;
+  }
+  return sign(dPrev) !== sign(dNext) ? 0 : (dPrev + dNext) / 2;
+}
+
+function monotoneScale(d: number, m0: number, m1: number) {
+  if (almostEquals(d, 0, EPSILON)) {
+    return -2;
+  }
+  const alpha = m0 / d;
+  const beta = m1 / d;
+  const sq = alpha * alpha + beta * beta;
+  return sq <= 9 ? -1 : 3 / Math.sqrt(sq);
+}
+
+function emitMonotoneX(
+  prev: SplinePoint,
+  cur: SplinePoint,
+  delta1: number,
+  mPrev: number,
+  mCur: number,
+  prevHasBefore: boolean,
+  isEnd: boolean,
+  prevEdgeIn: boolean,
+  edgeIn: boolean,
+  area?: ChartArea
+) {
+  const delta2 = (cur.x - prev.x) / 3;
+  if (prevHasBefore) {
+    writeCp1(prev, prev.x - delta1, prev.y - delta1 * mPrev, prevEdgeIn, area);
+  }
+  writeCp2(prev, prev.x + delta2, prev.y + delta2 * mPrev, edgeIn, area);
+  if (isEnd) {
+    writeCp1(cur, cur.x - delta2, cur.y - delta2 * mCur, edgeIn, area);
+  }
+  return delta2;
+}
+
+function emitMonotoneY(
+  prev: SplinePoint,
+  cur: SplinePoint,
+  delta1: number,
+  mPrev: number,
+  mCur: number,
+  prevHasBefore: boolean,
+  isEnd: boolean,
+  prevEdgeIn: boolean,
+  edgeIn: boolean,
+  area?: ChartArea
+) {
+  const delta2 = (cur.y - prev.y) / 3;
+  if (prevHasBefore) {
+    writeCp1(prev, prev.x - delta1 * mPrev, prev.y - delta1, prevEdgeIn, area);
+  }
+  writeCp2(prev, prev.x + delta2 * mPrev, prev.y + delta2, edgeIn, area);
+  if (isEnd) {
+    writeCp1(cur, cur.x - delta2 * mCur, cur.y - delta2, edgeIn, area);
+  }
+  return delta2;
+}
+
+function monotoneX(points: SplinePoint[], area?: ChartArea) {
+  const len = points.length;
+  let prev: OptionalSplinePoint, cur: OptionalSplinePoint, prevHasBefore: boolean, prevIn: boolean, prevEdgeIn: boolean;
+  let dPrev: number, mPrev: number, delta1: number;
+  let next: OptionalSplinePoint = getPoint(points, 0);
+
+  for (let i = 0; i < len; ++i) {
+    prev = cur;
+    cur = next;
+    next = getPoint(points, i + 1);
+    if (!cur) {
       continue;
     }
 
-    if (almostEquals(deltaK[i], 0, EPSILON)) {
-      mK[i] = mK[i + 1] = 0;
+    const dNext = next ? monotoneSlope(next.x - cur.x, next.y - cur.y) : 0;
+    const curIn = isInArea(cur, area);
+    if (!prev) {
+      mPrev = dPrev = dNext;
+      prevHasBefore = false;
+      prevIn = curIn;
       continue;
     }
 
-    alphaK = mK[i] / deltaK[i];
-    betaK = mK[i + 1] / deltaK[i];
-    squaredMagnitude = Math.pow(alphaK, 2) + Math.pow(betaK, 2);
-    if (squaredMagnitude <= 9) {
-      continue;
+    let mCur = initTangent(dPrev, dNext, !!next);
+    const tau = monotoneScale(dPrev, mPrev, mCur);
+    if (tau === -2) {
+      mPrev = mCur = 0;
+    } else if (tau !== -1) {
+      mPrev = (mPrev / dPrev) * tau * dPrev;
+      mCur = (mCur / dPrev) * tau * dPrev;
     }
 
-    tauK = 3 / Math.sqrt(squaredMagnitude);
-    mK[i] = alphaK * tauK * deltaK[i];
-    mK[i + 1] = betaK * tauK * deltaK[i];
+    const edgeIn = prevIn && curIn;
+    delta1 = emitMonotoneX(prev, cur, delta1, mPrev, mCur, prevHasBefore, !next, prevEdgeIn, edgeIn, area);
+    mPrev = mCur;
+    dPrev = dNext;
+    prevHasBefore = true;
+    prevIn = curIn;
+    prevEdgeIn = edgeIn;
   }
 }
 
-function monotoneCompute(points: SplinePoint[], mK: number[], indexAxis: 'x' | 'y' = 'x') {
-  const valueAxis = getValueAxis(indexAxis);
-  const pointsLen = points.length;
-  let delta: number, pointBefore: OptionalSplinePoint, pointCurrent: OptionalSplinePoint;
-  let pointAfter = getPoint(points, 0);
+function monotoneY(points: SplinePoint[], area?: ChartArea) {
+  const len = points.length;
+  let prev: OptionalSplinePoint, cur: OptionalSplinePoint, prevHasBefore: boolean, prevIn: boolean, prevEdgeIn: boolean;
+  let dPrev: number, mPrev: number, delta1: number;
+  let next: OptionalSplinePoint = getPoint(points, 0);
 
-  for (let i = 0; i < pointsLen; ++i) {
-    pointBefore = pointCurrent;
-    pointCurrent = pointAfter;
-    pointAfter = getPoint(points, i + 1);
-    if (!pointCurrent) {
+  for (let i = 0; i < len; ++i) {
+    prev = cur;
+    cur = next;
+    next = getPoint(points, i + 1);
+    if (!cur) {
       continue;
     }
 
-    const iPixel = pointCurrent[indexAxis];
-    const vPixel = pointCurrent[valueAxis];
-    if (pointBefore) {
-      delta = (iPixel - pointBefore[indexAxis]) / 3;
-      pointCurrent[`cp1${indexAxis}`] = iPixel - delta;
-      pointCurrent[`cp1${valueAxis}`] = vPixel - delta * mK[i];
+    const dNext = next ? monotoneSlope(next.y - cur.y, next.x - cur.x) : 0;
+    const curIn = isInArea(cur, area);
+    if (!prev) {
+      mPrev = dPrev = dNext;
+      prevHasBefore = false;
+      prevIn = curIn;
+      continue;
     }
-    if (pointAfter) {
-      delta = (pointAfter[indexAxis] - iPixel) / 3;
-      pointCurrent[`cp2${indexAxis}`] = iPixel + delta;
-      pointCurrent[`cp2${valueAxis}`] = vPixel + delta * mK[i];
+
+    let mCur = initTangent(dPrev, dNext, !!next);
+    const tau = monotoneScale(dPrev, mPrev, mCur);
+    if (tau === -2) {
+      mPrev = mCur = 0;
+    } else if (tau !== -1) {
+      mPrev = (mPrev / dPrev) * tau * dPrev;
+      mCur = (mCur / dPrev) * tau * dPrev;
     }
+
+    const edgeIn = prevIn && curIn;
+    delta1 = emitMonotoneY(prev, cur, delta1, mPrev, mCur, prevHasBefore, !next, prevEdgeIn, edgeIn, area);
+    mPrev = mCur;
+    dPrev = dNext;
+    prevHasBefore = true;
+    prevIn = curIn;
+    prevEdgeIn = edgeIn;
   }
 }
 
@@ -120,63 +225,32 @@ function monotoneCompute(points: SplinePoint[], mK: number[], indexAxis: 'x' | '
  * See : https://en.wikipedia.org/wiki/Monotone_cubic_interpolation
  */
 export function splineCurveMonotone(points: SplinePoint[], indexAxis: 'x' | 'y' = 'x') {
-  const valueAxis = getValueAxis(indexAxis);
-  const pointsLen = points.length;
-  const deltaK: number[] = Array(pointsLen).fill(0);
-  const mK: number[] = Array(pointsLen);
-
-  // Calculate slopes (deltaK) and initialize tangents (mK)
-  let i, pointBefore: OptionalSplinePoint, pointCurrent: OptionalSplinePoint;
-  let pointAfter = getPoint(points, 0);
-
-  for (i = 0; i < pointsLen; ++i) {
-    pointBefore = pointCurrent;
-    pointCurrent = pointAfter;
-    pointAfter = getPoint(points, i + 1);
-    if (!pointCurrent) {
-      continue;
-    }
-
-    if (pointAfter) {
-      const slopeDelta = pointAfter[indexAxis] - pointCurrent[indexAxis];
-
-      // In the case of two points that appear at the same x pixel, slopeDeltaX is 0
-      deltaK[i] = slopeDelta !== 0 ? (pointAfter[valueAxis] - pointCurrent[valueAxis]) / slopeDelta : 0;
-    }
-    mK[i] = !pointBefore ? deltaK[i]
-      : !pointAfter ? deltaK[i - 1]
-        : (sign(deltaK[i - 1]) !== sign(deltaK[i])) ? 0
-          : (deltaK[i - 1] + deltaK[i]) / 2;
+  if (indexAxis === 'y') {
+    monotoneY(points);
+  } else {
+    monotoneX(points);
   }
-
-  monotoneAdjust(points, deltaK, mK);
-
-  monotoneCompute(points, mK, indexAxis);
 }
 
-function capControlPoint(pt: number, min: number, max: number) {
-  return Math.max(Math.min(pt, max), min);
-}
-
-function capBezierPoints(points: SplinePoint[], area: ChartArea) {
-  let i, ilen, point, inArea, inAreaPrev;
-  let inAreaNext = _isPointInArea(points[0], area);
-  for (i = 0, ilen = points.length; i < ilen; ++i) {
-    inAreaPrev = inArea;
-    inArea = inAreaNext;
-    inAreaNext = i < ilen - 1 && _isPointInArea(points[i + 1], area);
-    if (!inArea) {
-      continue;
-    }
-    point = points[i];
-    if (inAreaPrev) {
-      point.cp1x = capControlPoint(point.cp1x, area.left, area.right);
-      point.cp1y = capControlPoint(point.cp1y, area.top, area.bottom);
-    }
-    if (inAreaNext) {
-      point.cp2x = capControlPoint(point.cp2x, area.left, area.right);
-      point.cp2y = capControlPoint(point.cp2y, area.top, area.bottom);
-    }
+function updateTension(points: SplinePoint[], tension: number, loop: boolean, area?: ChartArea) {
+  const ilen = points.length;
+  let prev = loop ? points[ilen - 1] : points[0];
+  let inPrev: boolean, inCur: boolean;
+  let inNext = ilen > 0 && isInArea(points[0], area);
+  for (let i = 0; i < ilen; ++i) {
+    const point = points[i];
+    const cp = splineCurve(
+      prev,
+      point,
+      points[Math.min(i + 1, ilen - (loop ? 0 : 1)) % ilen],
+      tension
+    );
+    inPrev = inCur;
+    inCur = inNext;
+    inNext = i < ilen - 1 && isInArea(points[i + 1], area);
+    writeCp1(point, cp.previous.x, cp.previous.y, inCur && inPrev, area);
+    writeCp2(point, cp.next.x, cp.next.y, inCur && inNext, area);
+    prev = point;
   }
 }
 
@@ -190,34 +264,19 @@ export function _updateBezierControlPoints(
   loop: boolean,
   indexAxis: 'x' | 'y'
 ) {
-  let i: number, ilen: number, point: SplinePoint, controlPoints: ReturnType<typeof splineCurve>;
-
   // Only consider points that are drawn in case the spanGaps option is used
   if (options.spanGaps) {
     points = points.filter((pt) => !pt.skip);
   }
 
+  const capArea = options.capBezierPoints ? area : undefined;
   if (options.cubicInterpolationMode === 'monotone') {
-    splineCurveMonotone(points, indexAxis);
-  } else {
-    let prev = loop ? points[points.length - 1] : points[0];
-    for (i = 0, ilen = points.length; i < ilen; ++i) {
-      point = points[i];
-      controlPoints = splineCurve(
-        prev,
-        point,
-        points[Math.min(i + 1, ilen - (loop ? 0 : 1)) % ilen],
-        options.tension
-      );
-      point.cp1x = controlPoints.previous.x;
-      point.cp1y = controlPoints.previous.y;
-      point.cp2x = controlPoints.next.x;
-      point.cp2y = controlPoints.next.y;
-      prev = point;
+    if (indexAxis === 'y') {
+      monotoneY(points, capArea);
+    } else {
+      monotoneX(points, capArea);
     }
-  }
-
-  if (options.capBezierPoints) {
-    capBezierPoints(points, area);
+  } else {
+    updateTension(points, options.tension, loop, capArea);
   }
 }
