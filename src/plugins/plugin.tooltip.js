@@ -506,7 +506,6 @@ export class Tooltip extends Element {
   initialize(options) {
     this.options = options;
     this._cachedAnimations = undefined;
-    this._size = undefined;
     this.$context = undefined;
   }
 
@@ -1042,7 +1041,7 @@ export class Tooltip extends Element {
     if (!position) {
       return;
     }
-    const size = this._size || (this._size = getTooltipSize(this, options));
+    const size = this._size = getTooltipSize(this, options);
     const positionAndSize = Object.assign({}, position, size);
     const alignment = determineAlignment(chart, options, positionAndSize);
     const point = getBackgroundPoint(options, positionAndSize, alignment, chart);
