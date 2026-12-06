@@ -3,6 +3,22 @@ import {_fn} from '../core/core.fast.js';
 import {isFinite} from '../helpers/index.js';
 import {getLineMaxOverflow, updateLineDataset, updateLineElements} from './controller.line.shared.js';
 
+const dcProto = /** @type {any} */ (DatasetController.prototype);
+const origResolve = dcProto.resolveDataElementOptions;
+const origResolveEl = dcProto._resolveElementOptions;
+
+/** @param {unknown} v */
+const isPrim = (v) => Object(v) !== v;
+
+function staticSize(ctrl) {
+  const c = /** @type {any} */ (ctrl);
+  const r = c.resolveDataElementOptions === origResolve
+    && c._resolveElementOptions === origResolveEl
+    && c._cachedDataOpts['\0r' + c.dataElementType.id + '-default'];
+  const radius = r && r.radius;
+  return r && isPrim(radius) && (!radius || (isPrim(r.hoverRadius) && isPrim(r.borderWidth)));
+}
+
 /**
  * The label of the point's own category: from the index axis when it is a category axis,
  * else from the value axis when that one is.
@@ -98,7 +114,7 @@ export default class ScatterController extends DatasetController {
     for (let i = 0; i < data.length; ++i) {
       const opts = this.resolveDataElementOptions(i);
       max = Math.max(max, data[i].size(opts));
-      if (opts.$shared && data[0].size === _fn[9]) {
+      if (!i && data[0].size === _fn[9] && (opts.$shared || staticSize(this))) {
         break;
       }
     }

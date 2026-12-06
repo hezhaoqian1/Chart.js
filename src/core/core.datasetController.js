@@ -2,7 +2,8 @@ import Animations, {_animationsNeedContext} from './core.animations.js';
 import {_cancelAnims} from './core.animator.js';
 import defaults from './core.defaults.js';
 import {_fn} from './core.fast.js';
-import {isArray, isFinite, isNullOrUndef, isObject, valueOrDefault, resolveObjectKey, defined} from '../helpers/helpers.core.js';
+import {isArray, isFinite, isFunction, isNullOrUndef, isObject, valueOrDefault, resolveObjectKey, defined} from '../helpers/helpers.core.js';
+import {_descriptors} from '../helpers/helpers.config.js';
 import {_lookupByKey, listenArrayEvents, unlistenArrayEvents} from '../helpers/helpers.collection.js';
 import {createContext, sign} from '../helpers/index.js';
 
@@ -288,6 +289,70 @@ const isDirectUpdateMode = (mode) => mode === 'reset' || mode === 'none';
 /** @return {boolean} */
 export const _isDirect = (controller, mode) => isDirectUpdateMode(mode) || controller.chart._animationsDisabled;
 const cloneIfNotShared = (cached, shared) => shared ? cached : Object.assign({}, cached, {$shared: false});
+let origGetCtx;
+const isIdx = (c, i) => i === (i | 0) && i >= 0 && i < c._cachedMeta.data.length && c.getContext === origGetCtx;
+
+function buildPlan(r, names) {
+  const {isScriptable, isIndexable} = _descriptors(r);
+  const base = {$shared: false};
+  const dyn = [];
+  for (const k of names) {
+    const v = r[k];
+    if ((isScriptable(k) && isFunction(v)) || isObject(v)) {
+      return false;
+    }
+    if (isArray(v)) {
+      if (v.length && isObject(v[0])) {
+        return false;
+      }
+      if (isIndexable(k)) {
+        dyn.push(k, v);
+        base[k] = undefined;
+        continue;
+      }
+    }
+    base[k] = v;
+  }
+  return dyn.length ? [base, dyn] : false;
+}
+
+function readCached(c, cache, key, i, sharing) {
+  const hit = cache[key];
+  if (hit) {
+    return cloneIfNotShared(hit, sharing);
+  }
+  const plan = isIdx(c, i) && cache['\0$' + key];
+  if (!plan) {
+    return;
+  }
+  const out = Object.assign({}, plan[0]);
+  const dyn = plan[1];
+  for (let j = 0; j < dyn.length; j += 2) {
+    const a = dyn[j + 1];
+    const v = a.length ? a[i % a.length] : a;
+    if (isObject(v)) {
+      return;
+    }
+    out[dyn[j]] = v;
+  }
+  return out;
+}
+
+function storeOpts(c, cache, key, values, sharing, config, scopes, prefixes, names, i) {
+  if (values.$shared) {
+    cache[key] = Object.freeze(values);
+    return cloneIfNotShared(values, sharing);
+  }
+  const planKey = '\0$' + key;
+  if (cache[planKey] === undefined) {
+    const r = config.createResolver(scopes, undefined, prefixes);
+    cache['\0r' + key] = r;
+    if (isIdx(c, i)) {
+      cache[planKey] = buildPlan(r, names);
+    }
+  }
+  return values;
+}
 const isSimpleKey = (k) => typeof k === 'string' && (/^[^.]*[^.\\]$/).test(k);
 const isLinearParse = (s) => s.parse === _fn[2];
 const parseVal = (s, lin, v, i) => lin && Number.isFinite(v) ? v : s.parse(v, i);
@@ -627,6 +692,7 @@ export default class DatasetController {
     const meta = this._cachedMeta;
     const dataset = this.getDataset();
     let stackChanged = false;
+    this._cachedDataOpts = {};
 
     this._dataCheck(true);
 
@@ -932,7 +998,8 @@ export default class DatasetController {
       }
     }
     this.update(mode || 'default');
-    meta._clip = toClip(valueOrDefault(this.options.clip, defaultClip(meta.xScale, meta.yScale, this.getMaxOverflow())));
+    const clip = this.options.clip;
+    meta._clip = toClip(clip === undefined ? defaultClip(meta.xScale, meta.yScale, this.getMaxOverflow()) : clip);
   }
 
   /**
@@ -1040,34 +1107,21 @@ export default class DatasetController {
     const active = mode === 'active';
     const cache = this._cachedDataOpts;
     const cacheKey = elementType + '-' + mode;
-    const cached = cache[cacheKey];
     const a0 = this.enableOptionSharing && defined(index) && this._resolveAnimations(-1, 'default');
     const sharing = a0 && (mode === 'default' || isDirectUpdateMode(mode) ? a0 : this._resolveAnimations(-1, mode));
     this._cachedMeta._na = sharing && !sharing._properties.size;
+    const cached = readCached(this, cache, cacheKey, index, sharing);
     if (cached) {
-      return cloneIfNotShared(cached, sharing);
+      return cached;
     }
     const config = this.chart.config;
     const scopeKeys = config.datasetElementScopeKeys(this._type, elementType);
     const prefixes = active ? [`${elementType}Hover`, 'hover', elementType, ''] : [elementType, ''];
     const scopes = config.getOptionScopes(this.getDataset(), scopeKeys);
     const names = Object.keys(defaults.elements[elementType]);
-    // context is provided as a function, and is called only if needed,
-    // so we don't create a context for each element if not needed.
     const context = () => this.getContext(index, active, mode);
     const values = config.resolveNamedOptions(scopes, names, context, prefixes);
-
-    if (values.$shared) {
-      // `$shared` indicates this set of options can be shared between multiple elements.
-      // Sharing is used to reduce number of properties to change during animation.
-      // We cache options by `mode`, which can be 'active' for example. This enables us
-      // to have the 'active' element options and 'default' options to switch between
-      // when interacting.
-      cache[cacheKey] = Object.freeze(values);
-      return cloneIfNotShared(values, sharing);
-    }
-
-    return values;
+    return storeOpts(this, cache, cacheKey, values, sharing, config, scopes, prefixes, names, index);
   }
 
 
@@ -1404,3 +1458,5 @@ export default class DatasetController {
     this._sync(['_insertElements', 0, arguments.length]);
   }
 }
+
+origGetCtx = /** @type {any} */ (DatasetController.prototype).getContext;

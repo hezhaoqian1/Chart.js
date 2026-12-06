@@ -528,9 +528,9 @@ class Chart {
       // New controllers will be reset after the layout pass, so we only want to modify
       // elements added to new datasets
       controller.buildOrUpdateElements(reset);
-      minPadding = Math.max(+controller.getMaxOverflow(), minPadding);
+      minPadding = options.layout.autoPadding ? Math.max(+controller.getMaxOverflow(), minPadding) : 0;
     }
-    this._updateLayout(this._minPadding = options.layout.autoPadding ? minPadding : 0);
+    this._updateLayout(this._minPadding = minPadding);
 
     // Only reset the controllers if we have animations
     if (!animsDisabled) {
