@@ -348,7 +348,39 @@ function getFastPoints(controller, styled, elements, start, end) {
   return indices && indices.sort((a, b) => a - b).map(i => elements[i]);
 }
 
-function getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin, otherMax) {
+function getMinMaxX(_parsed, start, end) {
+  let min = Infinity;
+  let max = -Infinity;
+  for (let i = start; i < end; ++i) {
+    const raw = _parsed[i].x;
+    const val = typeof raw === 'number' ? raw : (isFinite(raw) ? +raw : NaN);
+    if (val < min && val > -Infinity) {
+      min = val;
+    }
+    if (val > max && val < Infinity) {
+      max = val;
+    }
+  }
+  return {min, max};
+}
+
+function getMinMaxY(_parsed, start, end) {
+  let min = Infinity;
+  let max = -Infinity;
+  for (let i = start; i < end; ++i) {
+    const raw = _parsed[i].y;
+    const val = typeof raw === 'number' ? raw : (isFinite(raw) ? +raw : NaN);
+    if (val < min && val > -Infinity) {
+      min = val;
+    }
+    if (val > max && val < Infinity) {
+      max = val;
+    }
+  }
+  return {min, max};
+}
+
+function getMinMaxBounded(_parsed, start, end, scaleAxis, otherAxis, otherMin, otherMax) {
   let min = Infinity;
   let max = -Infinity;
   for (let i = start; i < end; ++i) {
@@ -369,6 +401,18 @@ function getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin,
     }
   }
   return {min, max};
+}
+
+function getMinMaxUnstacked(_parsed, start, end, scaleAxis, otherAxis, otherMin, otherMax) {
+  if (otherMin === -Infinity && otherMax === Infinity) {
+    if (scaleAxis === 'y') {
+      return getMinMaxY(_parsed, start, end);
+    }
+    if (scaleAxis === 'x') {
+      return getMinMaxX(_parsed, start, end);
+    }
+  }
+  return getMinMaxBounded(_parsed, start, end, scaleAxis, otherAxis, otherMin, otherMax);
 }
 
 function initElements(controller, start, count) {

@@ -9,12 +9,14 @@ function isFastLinear(scale) {
   return scale.getPixelForValue === _fn[0] && scale.getPixelForDecimal === _fn[1] && !scale._alignToPixels;
 }
 
+const linearPixel = (val, start, range, px, len, rev) =>
+  _int16Range(px + (rev ? 1 - (val - start) / range : (val - start) / range) * len);
+
 function getPixel(scale, fast, val, index) {
   if (!fast) {
     return scale.getPixelForValue(val, index);
   }
-  const d = val === null ? NaN : (val - scale._startValue) / scale._valueRange;
-  return _int16Range(scale._startPixel + (scale._reversePixels ? 1 - d : d) * scale._length);
+  return val === null ? NaN : linearPixel(val, scale._startValue, scale._valueRange, scale._startPixel, scale._length, scale._reversePixels);
 }
 
 const isXY = (iAxis, vAxis) => iAxis === 'x' && vAxis === 'y';
@@ -50,7 +52,53 @@ function finishPoint(ctrl, properties, point, parsed, i, mode, segment, _dataset
   }
 }
 
-function updatePoints(ctrl, meta, points, s, e, mode, direct, parsedArr, sharedOptions, includeOptions) {
+const isFastXYScales = (iScale, vScale) => isXY(iScale.axis, vScale.axis) && isFastLinear(iScale) && isFastLinear(vScale);
+
+function canUpdateLinearXY(ctrl, meta, mode, direct, parsedArr, sharedOptions, includeOptions) {
+  if (!direct || !parsedArr || meta._stacked || mode === 'reset' || (includeOptions && !sharedOptions)) {
+    return false;
+  }
+  if (!isFastXYScales(meta.iScale, meta.vScale)) {
+    return false;
+  }
+  const {spanGaps, segment} = ctrl.options;
+  return !segment && !isNumber(spanGaps);
+}
+
+function updatePointsLinearXY(points, parsedArr, iScale, vScale, s, e, sharedOptions) {
+  const {_startValue: xStart, _valueRange: xRange, _startPixel: xPx, _length: xLen, _reversePixels: xRev} = iScale;
+  const {_startValue: yStart, _valueRange: yRange, _startPixel: yPx, _length: yLen, _reversePixels: yRev} = vScale;
+  let basePixel = NaN;
+  let hasBase = false;
+
+  for (let i = s; i < e; ++i) {
+    const point = points[i];
+    const parsed = parsedArr[i];
+    const xv = parsed.x;
+    const yv = parsed.y;
+    const nullData = isNullOrUndef(yv);
+    const px = xv === null ? NaN : linearPixel(xv, xStart, xRange, xPx, xLen, xRev);
+    let py = 0;
+    if (nullData) {
+      if (!hasBase) {
+        basePixel = vScale.getBasePixel();
+        hasBase = true;
+      }
+      py = basePixel;
+    } else {
+      py = linearPixel(yv, yStart, yRange, yPx, yLen, yRev);
+    }
+    point.x = px;
+    point.y = py;
+    point.skip = nullData || isNaN(px) || isNaN(py);
+    point.stop = false;
+    if (sharedOptions && point.options !== sharedOptions) {
+      point.options = sharedOptions;
+    }
+  }
+}
+
+function updatePointsGeneral(ctrl, meta, points, s, e, mode, direct, parsedArr, sharedOptions, includeOptions) {
   const {iScale, vScale, _stacked, _dataset} = meta;
   const iAxis = iScale.axis;
   const vAxis = vScale.axis;
@@ -77,6 +125,14 @@ function updatePoints(ctrl, meta, points, s, e, mode, direct, parsedArr, sharedO
     finishPoint(ctrl, properties, point, parsed, i, mode, segment, _dataset, includeOptions, sharedOptions);
     prevParsed = parsed;
   }
+}
+
+function updatePoints(ctrl, meta, points, s, e, mode, direct, parsedArr, sharedOptions, includeOptions) {
+  if (canUpdateLinearXY(ctrl, meta, mode, direct, parsedArr, sharedOptions, includeOptions)) {
+    updatePointsLinearXY(points, parsedArr, meta.iScale, meta.vScale, s, e, includeOptions ? sharedOptions : null);
+    return;
+  }
+  updatePointsGeneral(ctrl, meta, points, s, e, mode, direct, parsedArr, sharedOptions, includeOptions);
 }
 
 export function updateLineDataset(ctrl, mode, keepLine) {
