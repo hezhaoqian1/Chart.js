@@ -338,6 +338,11 @@ function getAlignedX(tooltip, align, options) {
       : tooltip.x + padding.left;
 }
 
+const getMaxY = (chart) => chart && chart.height;
+const cullPad = (maxY, size, h, s1, s2, s3) =>
+  maxY > 0 && !(s1 < 0) && !(s2 < 0) && !(s3 < 0) ? Math.max(size, h || 0) : Infinity;
+const isVisible = (y, h, maxY, pad) => !(y - pad > maxY) && y + h + pad >= 0;
+
 /**
  * Helper to build before and after body lines
  */
@@ -876,14 +881,24 @@ export class Tooltip extends Element {
     let xLinePadding = 0;
 
     const rtlHelper = getRtlAdapter(options.rtl, this.x, this.width);
+    const maxY = getMaxY(this.chart);
+    const pad = cullPad(maxY, bodyFont.size, boxHeight, bodySpacing, options.footerMarginTop, options.footerSpacing);
 
-    const fillLineOfText = function(line) {
-      ctx.fillText(line, rtlHelper.x(pt.x + xLinePadding), pt.y + bodyLineHeight / 2);
-      pt.y += bodyLineHeight + bodySpacing;
+    const fillLines = (lines) => {
+      for (let k = 0, klen = lines.length; k < klen; ++k) {
+        if (pt.y - pad > maxY) {
+          return (pt.y = Infinity);
+        }
+        if (pt.y + bodyLineHeight + pad >= 0) {
+          ctx.fillText(lines[k], rtlHelper.x(pt.x + xLinePadding), pt.y + bodyLineHeight / 2);
+        }
+        pt.y += bodyLineHeight + bodySpacing;
+        bodyLineHeight = bodyFont.lineHeight;
+      }
     };
 
     const bodyAlignForCalculation = rtlHelper.textAlign(bodyAlign);
-    let bodyItem, textColor, lines, i, j, ilen, jlen;
+    let bodyItem, textColor, lines, i, ilen;
 
     ctx.textAlign = bodyAlign;
     ctx.textBaseline = 'middle';
@@ -893,7 +908,7 @@ export class Tooltip extends Element {
 
     // Before body lines
     ctx.fillStyle = options.bodyColor;
-    each(this.beforeBody, fillLineOfText);
+    fillLines(this.beforeBody);
 
     xLinePadding = displayColors && bodyAlignForCalculation !== 'right'
       ? bodyAlign === 'center' ? (boxWidth / 2 + boxPadding) : (boxWidth + 2 + boxPadding)
@@ -901,26 +916,27 @@ export class Tooltip extends Element {
 
     // Draw body lines now
     for (i = 0, ilen = body.length; i < ilen; ++i) {
+      if (pt.y - pad - bodySpacing > maxY) {
+        pt.y = Infinity;
+        return;
+      }
       bodyItem = body[i];
       textColor = this.labelTextColors[i];
 
       ctx.fillStyle = textColor;
-      each(bodyItem.before, fillLineOfText);
+      fillLines(bodyItem.before);
 
       lines = bodyItem.lines;
       // Draw Legend-like boxes if needed
       if (displayColors && lines.length) {
-        this._drawColorBox(ctx, pt, i, rtlHelper, options);
         bodyLineHeight = Math.max(bodyFont.lineHeight, boxHeight);
+        if (isVisible(pt.y, bodyLineHeight, maxY, pad)) {
+          this._drawColorBox(ctx, pt, i, rtlHelper, options);
+        }
       }
 
-      for (j = 0, jlen = lines.length; j < jlen; ++j) {
-        fillLineOfText(lines[j]);
-        // Reset for any lines that don't include colorbox
-        bodyLineHeight = bodyFont.lineHeight;
-      }
-
-      each(bodyItem.after, fillLineOfText);
+      fillLines(lines);
+      fillLines(bodyItem.after);
     }
 
     // Reset back to 0 for after body
@@ -928,7 +944,7 @@ export class Tooltip extends Element {
     bodyLineHeight = bodyFont.lineHeight;
 
     // After body lines
-    each(this.afterBody, fillLineOfText);
+    fillLines(this.afterBody);
     pt.y -= bodySpacing; // Remove last body spacing
   }
 
@@ -937,7 +953,7 @@ export class Tooltip extends Element {
     const length = footer.length;
     let footerFont, i;
 
-    if (length) {
+    if (length && pt.y !== Infinity) {
       const rtlHelper = getRtlAdapter(options.rtl, this.x, this.width);
 
       pt.x = getAlignedX(this, options.footerAlign, options);
@@ -951,9 +967,17 @@ export class Tooltip extends Element {
       ctx.fillStyle = options.footerColor;
       ctx.font = footerFont.string;
 
+      const maxY = getMaxY(this.chart);
+      const pad = cullPad(maxY, footerFont.size, 0, options.footerSpacing);
+      const lineHeight = footerFont.lineHeight;
       for (i = 0; i < length; ++i) {
-        ctx.fillText(footer[i], rtlHelper.x(pt.x), pt.y + footerFont.lineHeight / 2);
-        pt.y += footerFont.lineHeight + options.footerSpacing;
+        if (pt.y - pad > maxY) {
+          break;
+        }
+        if (pt.y + lineHeight + pad >= 0) {
+          ctx.fillText(footer[i], rtlHelper.x(pt.x), pt.y + lineHeight / 2);
+        }
+        pt.y += lineHeight + options.footerSpacing;
       }
     }
   }

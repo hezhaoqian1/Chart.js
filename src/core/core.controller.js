@@ -100,6 +100,20 @@ function determineLastEvent(e, lastEvent, inChartArea, isClick) {
   return e;
 }
 
+const BUILTIN_MODES = new Set(Object.values(Interaction.modes));
+let hitChart, hitEvent, hitKey, hitItems;
+
+function setHitChart(chart, keep) {
+  const prev = hitChart;
+  if (!keep) {
+    hitChart = chart;
+  }
+  if (hitChart === chart) {
+    hitEvent = hitKey = hitItems = undefined;
+  }
+  return prev;
+}
+
 class Chart {
 
   static defaults = defaults;
@@ -258,6 +272,7 @@ class Chart {
 
   stop() {
     animator.stop(this);
+    setHitChart(this, 1);
     return this;
   }
 
@@ -476,10 +491,12 @@ class Chart {
 	*/
   reset() {
     this._resetElements();
+    setHitChart(this, 1);
     this.notifyPlugins('reset');
   }
 
   update(mode) {
+    setHitChart(this, 1);
     const config = this.config;
 
     config.update();
@@ -513,8 +530,7 @@ class Chart {
       controller.buildOrUpdateElements(reset);
       minPadding = Math.max(+controller.getMaxOverflow(), minPadding);
     }
-    minPadding = this._minPadding = options.layout.autoPadding ? minPadding : 0;
-    this._updateLayout(minPadding);
+    this._updateLayout(this._minPadding = options.layout.autoPadding ? minPadding : 0);
 
     // Only reset the controllers if we have animations
     if (!animsDisabled) {
@@ -826,11 +842,21 @@ class Chart {
 
   getElementsAtEventForMode(e, mode, options, useFinalPosition) {
     const method = Interaction.modes[mode];
-    if (typeof method === 'function') {
-      return method(this, e, options, useFinalPosition);
+    if (typeof method !== 'function') {
+      return [];
     }
-
-    return [];
+    const key = hitChart === this && options && BUILTIN_MODES.has(method)
+      && `${mode}|${options.axis || ''}|${+!!options.intersect}${+!!options.includeInvisible}${+!!useFinalPosition}|${e.x},${e.y}`;
+    if (key) {
+      if (hitEvent !== e || hitKey !== key) {
+        const items = method(this, e, options, useFinalPosition);
+        hitEvent = e;
+        hitKey = key;
+        hitItems = items;
+      }
+      return hitItems.slice();
+    }
+    return method(this, e, options, useFinalPosition);
   }
 
   getDatasetMeta(datasetIndex) {
@@ -885,10 +911,12 @@ class Chart {
   setDatasetVisibility(datasetIndex, visible) {
     const meta = this.getDatasetMeta(datasetIndex);
     meta.hidden = !visible;
+    setHitChart(this, 1);
   }
 
   toggleDataVisibility(index) {
     this._hiddenIndices[index] = !this._hiddenIndices[index];
+    setHitChart(this, 1);
   }
 
   getDataVisibility(index) {
@@ -963,6 +991,7 @@ class Chart {
 
     this._active = [];
     this._lastEvent = undefined;
+    setHitChart(this, 1);
     delete instances[this.id];
 
     this.notifyPlugins('afterDestroy');
@@ -1086,7 +1115,7 @@ class Chart {
 
   updateHoverStyle(items, mode, enabled) {
     const prefix = enabled ? 'set' : 'remove';
-    let meta, item, i, ilen;
+    let meta, item, i, ilen, controller, lastIndex;
 
     if (mode === 'dataset') {
       meta = this.getDatasetMeta(items[0].datasetIndex);
@@ -1095,9 +1124,14 @@ class Chart {
 
     for (i = 0, ilen = items.length; i < ilen; ++i) {
       item = items[i];
-      const controller = item && this.getDatasetMeta(item.datasetIndex).controller;
-      if (controller) {
-        controller[prefix + 'HoverStyle'](item.element, item.datasetIndex, item.index);
+      if (item) {
+        if (item.datasetIndex !== lastIndex) {
+          lastIndex = item.datasetIndex;
+          controller = this.getDatasetMeta(lastIndex).controller;
+        }
+        if (controller) {
+          controller[prefix + 'HoverStyle'](item.element, lastIndex, item.index);
+        }
       }
     }
   }
@@ -1196,21 +1230,26 @@ class Chart {
       inChartArea: this.isPointInArea(e)
     };
     const eventFilter = (plugin) => (plugin.options.events || this.options.events).includes(e.native.type);
+    const prev = setHitChart(this);
 
-    if (this.notifyPlugins('beforeEvent', args, eventFilter) === false) {
-      return;
+    try {
+      if (this.notifyPlugins('beforeEvent', args, eventFilter) === false) {
+        return;
+      }
+
+      const changed = this._handleEvent(e, replay, args.inChartArea);
+
+      args.cancelable = false;
+      this.notifyPlugins('afterEvent', args, eventFilter);
+
+      if (!replay && (changed || args.changed)) {
+        this.render();
+      }
+
+      return this;
+    } finally {
+      setHitChart(prev);
     }
-
-    const changed = this._handleEvent(e, replay, args.inChartArea);
-
-    args.cancelable = false;
-    this.notifyPlugins('afterEvent', args, eventFilter);
-
-    if (!replay && (changed || args.changed)) {
-      this.render();
-    }
-
-    return this;
   }
 
   /**
@@ -1250,8 +1289,9 @@ class Chart {
       // Invoke onHover hook
       callCallback(options.onHover, [e, active, this], this);
 
-      if (isClick) {
+      if (isClick && options.onClick) {
         callCallback(options.onClick, [e, active, this], this);
+        setHitChart(this, 1);
       }
     }
 
