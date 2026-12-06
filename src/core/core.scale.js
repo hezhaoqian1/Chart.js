@@ -9,6 +9,108 @@ import {autoSkip} from './core.scale.autoskip.js';
 const reverseAlign = (align) => align === 'left' ? 'right' : align === 'right' ? 'left' : align;
 const offsetFromEdge = (scale, edge, offset) => edge === 'top' || edge === 'left' ? scale[edge] + offset : scale[edge] - offset;
 const getTicksLimit = (ticksLength, maxTicksLimit) => Math.min(maxTicksLimit || ticksLength, ticksLength);
+const FONT_KEYS = ['family', 'size', 'style', 'weight', 'lineHeight'];
+const isDynamic = (v) => typeof v === 'function' || isArray(v);
+
+/** @type {[Scale, number, Tick[] | null, number, number] | null} */
+let updateState = null;
+
+function hasStaticTickFont(scale, length, proto) {
+  const proxy = length > 0
+    && scale._resolveTickFontOptions === proto._resolveTickFontOptions
+    && scale.getContext === proto.getContext
+    && scale.options.ticks && scale.options.ticks._proxy;
+  const raw = proxy && proxy.font;
+  if (!proxy || isDynamic(raw)) {
+    return false;
+  }
+  return !isObject(raw) || !FONT_KEYS.some(k => isDynamic(raw[k]));
+}
+
+function measureLabel(ctx, cache, lineHeight, label, widths, heights) {
+  let width = 0;
+  let height = 0;
+  // Undefined labels and arrays should not be measured
+  if (!isNullOrUndef(label) && !isArray(label)) {
+    width = _measureText(ctx, cache.data, cache.gc, width, label);
+    height = lineHeight;
+  } else if (isArray(label)) {
+    for (let j = 0, jlen = label.length; j < jlen; ++j) {
+      const nestedLabel = /** @type {string} */ (label[j]);
+      if (!isNullOrUndef(nestedLabel) && !isArray(nestedLabel)) {
+        width = _measureText(ctx, cache.data, cache.gc, width, nestedLabel);
+        height += lineHeight;
+      }
+    }
+  }
+  widths.push(width);
+  heights.push(height);
+}
+
+function recordUpdateLabelSizes(scale, length, increment, isStatic) {
+  const s = updateState;
+  if (s && s[0] === scale) {
+    if (length > s[1]) {
+      s[1] = length;
+    }
+    if (isStatic) {
+      s[2] = scale.ticks;
+      s[3] = length;
+      s[4] = increment;
+    }
+    return s[1];
+  }
+  return length;
+}
+
+function backfillTickContexts(scaleCtx, prev, ticks, preLength, preIncrement) {
+  if (!ticks.length) {
+    return;
+  }
+  const limit = Math.min(preLength, prev.length);
+  let p = 0;
+  for (let k = 0, klen = ticks.length; k < klen; ++k) {
+    const tick = ticks[k];
+    while (p < limit && prev[p] !== tick) {
+      ++p;
+    }
+    if (p >= limit) {
+      break;
+    }
+    if (p % preIncrement === 0 && !tick.$context) {
+      tick.$context = createTickContext(scaleCtx, p, tick);
+    }
+    ++p;
+  }
+}
+
+function applyAutoSkip(scale, scaleCtx, samplingEnabled, s) {
+  const prev = scale.ticks;
+  const ticks = scale.ticks = autoSkip(scale, prev);
+  if (ticks.length < prev.length) {
+    if (s[2] === prev && s[3] > 0) {
+      backfillTickContexts(scaleCtx, prev, ticks, s[3], s[4]);
+    }
+    s[2] = null;
+    s[3] = 0;
+  } else if (s[2] === prev) {
+    s[2] = ticks;
+  }
+  if (ticks.length !== prev.length || samplingEnabled) {
+    scale._labelSizes = null;
+  }
+  scale.afterAutoSkip();
+}
+
+function convertSampledTicks(scale, scaleCtx, s) {
+  const prevLen = scale.ticks.length;
+  const preSnapshot = s[2] === scale.ticks && s[3] > 0 ? scale.ticks.slice(0, s[3]) : null;
+  // Generate labels using all non-skipped ticks
+  scale._convertTicksToLabels(scale.ticks);
+  if (preSnapshot && scale.ticks.length < prevLen) {
+    backfillTickContexts(scaleCtx, preSnapshot, scale.ticks, s[3], s[4]);
+  }
+}
 
 /**
  * @typedef { import('../types/index.js').Chart } Chart
@@ -393,93 +495,93 @@ export default class Scale extends Element {
   update(maxWidth, maxHeight, margins) {
     const {beginAtZero, grace, ticks: tickOpts} = this.options;
     const sampleSize = tickOpts.sampleSize;
+    const prevState = updateState;
+    const state = updateState = [this, 0, null, 0, 1];
+    try {
 
-    // Update Lifecycle - Probably don't want to ever extend or overwrite this function ;)
-    this.beforeUpdate();
+      // Update Lifecycle - Probably don't want to ever extend or overwrite this function ;)
+      this.beforeUpdate();
 
-    // Absorb the master measurements
-    this.maxWidth = maxWidth;
-    this.maxHeight = maxHeight;
-    this._margins = margins = Object.assign({
-      left: 0,
-      right: 0,
-      top: 0,
-      bottom: 0
-    }, margins);
+      // Absorb the master measurements
+      this.maxWidth = maxWidth;
+      this.maxHeight = maxHeight;
+      this._margins = margins = Object.assign({
+        left: 0,
+        right: 0,
+        top: 0,
+        bottom: 0
+      }, margins);
 
-    this.ticks = null;
-    this._labelSizes = null;
-    this._gridLineItems = null;
-    this._labelItems = null;
+      this.ticks = null;
+      this._labelSizes = null;
+      this._gridLineItems = null;
+      this._labelItems = null;
 
-    // Dimensions
-    this.beforeSetDimensions();
-    this.setDimensions();
-    this.afterSetDimensions();
+      // Dimensions
+      this.beforeSetDimensions();
+      this.setDimensions();
+      this.afterSetDimensions();
 
-    this._maxLength = this.isHorizontal()
-      ? this.width + margins.left + margins.right
-      : this.height + margins.top + margins.bottom;
+      this._maxLength = this.isHorizontal()
+        ? this.width + margins.left + margins.right
+        : this.height + margins.top + margins.bottom;
 
-    // Data min/max
-    if (!this._dataLimitsCached) {
-      this.beforeDataLimits();
-      this.determineDataLimits();
-      this.afterDataLimits();
-      const range = _addGrace(this, grace, beginAtZero);
-      const {minDefined, maxDefined} = this.getUserBounds();
-      this._range = {
-        min: minDefined ? this.min : range.min,
-        max: maxDefined ? this.max : range.max
-      };
-      this._dataLimitsCached = true;
-    }
-
-    this.beforeBuildTicks();
-
-    this.ticks = this.buildTicks() || [];
-
-    // Allow modification of ticks in callback.
-    this.afterBuildTicks();
-
-    // Compute tick rotation and fit using a sampled subset of labels
-    // We generally don't need to compute the size of every single label for determining scale size
-    const samplingEnabled = sampleSize < this.ticks.length;
-    this._convertTicksToLabels(samplingEnabled ? sample(this.ticks, sampleSize) : this.ticks);
-
-    // configure is called twice, once here, once from core.controller.updateLayout.
-    // Here we haven't been positioned yet, but dimensions are correct.
-    // Variables set in configure are needed for calculateLabelRotation, and
-    // it's ok that coordinates are not correct there, only dimensions matter.
-    this.configure();
-
-    // Tick Rotation
-    this.beforeCalculateLabelRotation();
-    this.calculateLabelRotation(); // Preconditions: number of ticks and sizes of largest labels must be calculated beforehand
-    this.afterCalculateLabelRotation();
-
-    // Auto-skip
-    if (tickOpts.display && (tickOpts.autoSkip || tickOpts.source === 'auto')) {
-      const prev = this.ticks;
-      const ticks = this.ticks = autoSkip(this, prev);
-      if (ticks.length !== prev.length || samplingEnabled) {
-        this._labelSizes = null;
+      // Data min/max
+      if (!this._dataLimitsCached) {
+        this.beforeDataLimits();
+        this.determineDataLimits();
+        this.afterDataLimits();
+        const range = _addGrace(this, grace, beginAtZero);
+        const {minDefined, maxDefined} = this.getUserBounds();
+        this._range = {
+          min: minDefined ? this.min : range.min,
+          max: maxDefined ? this.max : range.max
+        };
+        this._dataLimitsCached = true;
       }
-      this.afterAutoSkip();
+
+      this.beforeBuildTicks();
+
+      this.ticks = this.buildTicks() || [];
+
+      // Allow modification of ticks in callback.
+      this.afterBuildTicks();
+
+      // Compute tick rotation and fit using a sampled subset of labels
+      // We generally don't need to compute the size of every single label for determining scale size
+      const samplingEnabled = sampleSize < this.ticks.length;
+      this._convertTicksToLabels(samplingEnabled ? sample(this.ticks, sampleSize) : this.ticks);
+
+      // configure is called twice, once here, once from core.controller.updateLayout.
+      // Here we haven't been positioned yet, but dimensions are correct.
+      // Variables set in configure are needed for calculateLabelRotation, and
+      // it's ok that coordinates are not correct there, only dimensions matter.
+      this.configure();
+
+      // Tick Rotation
+      this.beforeCalculateLabelRotation();
+      this.calculateLabelRotation(); // Preconditions: number of ticks and sizes of largest labels must be calculated beforehand
+      this.afterCalculateLabelRotation();
+
+      // Auto-skip
+      if (tickOpts.display && (tickOpts.autoSkip || tickOpts.source === 'auto')) {
+        applyAutoSkip(this, this.getContext(), samplingEnabled, state);
+      }
+
+      if (samplingEnabled) {
+        convertSampledTicks(this, this.getContext(), state);
+      }
+
+      this.beforeFit();
+      this.fit(); // Preconditions: label rotation and label sizes must be calculated beforehand
+      this.afterFit();
+
+      // IMPORTANT: after this point, we consider that `this.ticks` will NEVER change!
+
+      this.afterUpdate();
+    } finally {
+      updateState = prevState;
     }
-
-    if (samplingEnabled) {
-      // Generate labels using all non-skipped ticks
-      this._convertTicksToLabels(this.ticks);
-    }
-
-    this.beforeFit();
-    this.fit(); // Preconditions: label rotation and label sizes must be calculated beforehand
-    this.afterFit();
-
-    // IMPORTANT: after this point, we consider that `this.ticks` will NEVER change!
-
-    this.afterUpdate();
   }
 
   /**
@@ -829,49 +931,38 @@ export default class Scale extends Element {
     const widths = [];
     const heights = [];
     const increment = Math.floor(length / getTicksLimit(length, maxTicksLimit));
+    const isStatic = hasStaticTickFont(this, length, Scale.prototype);
     let widestLabelSize = 0;
     let highestLabelSize = 0;
-    let i, j, jlen, label, tickFont, fontString, cache, lineHeight, width, height, nestedLabel;
+    let tickFont, fontString, cache;
 
-    for (i = 0; i < length; i += increment) {
-      label = ticks[i].label;
-      tickFont = this._resolveTickFontOptions(i);
-      ctx.font = fontString = tickFont.string;
-      cache = caches[fontString] = caches[fontString] || {data: {}, gc: []};
-      lineHeight = tickFont.lineHeight;
-      width = height = 0;
-      // Undefined labels and arrays should not be measured
-      if (!isNullOrUndef(label) && !isArray(label)) {
-        width = _measureText(ctx, cache.data, cache.gc, width, label);
-        height = lineHeight;
-      } else if (isArray(label)) {
-        // if it is an array let's measure each element
-        for (j = 0, jlen = label.length; j < jlen; ++j) {
-          nestedLabel = /** @type {string} */ (label[j]);
-          // Undefined labels and arrays should not be measured
-          if (!isNullOrUndef(nestedLabel) && !isArray(nestedLabel)) {
-            width = _measureText(ctx, cache.data, cache.gc, width, nestedLabel);
-            height += lineHeight;
-          }
-        }
-      }
-      widths.push(width);
-      heights.push(height);
-      widestLabelSize = Math.max(width, widestLabelSize);
-      highestLabelSize = Math.max(height, highestLabelSize);
+    if (isStatic) {
+      tickFont = toFont(this.options.ticks.setContext(this.getContext()).font);
+      fontString = tickFont.string;
+      cache = caches[fontString] || (caches[fontString] = {data: {}, gc: []});
+      ctx.font = fontString;
     }
-    garbageCollect(caches, length);
-
-    const widest = widths.indexOf(widestLabelSize);
-    const highest = heights.indexOf(highestLabelSize);
+    for (let i = 0; i < length; i += increment) {
+      if (!isStatic) {
+        tickFont = this._resolveTickFontOptions(i);
+        fontString = tickFont.string;
+        cache = caches[fontString] || (caches[fontString] = {data: {}, gc: []});
+        ctx.font = fontString;
+      }
+      const idx = widths.length;
+      measureLabel(ctx, cache, tickFont.lineHeight, ticks[i].label, widths, heights);
+      widestLabelSize = Math.max(widths[idx], widestLabelSize);
+      highestLabelSize = Math.max(heights[idx], highestLabelSize);
+    }
+    garbageCollect(caches, recordUpdateLabelSizes(this, length, increment, isStatic));
 
     const valueAt = (idx) => ({width: widths[idx] || 0, height: heights[idx] || 0});
 
     return {
       first: valueAt(0),
       last: valueAt(length - 1),
-      widest: valueAt(widest),
-      highest: valueAt(highest),
+      widest: valueAt(widths.indexOf(widestLabelSize)),
+      highest: valueAt(heights.indexOf(highestLabelSize)),
       widths,
       heights,
     };
