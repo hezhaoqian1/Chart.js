@@ -1,4 +1,5 @@
 import Animations from '../core/core.animations.js';
+import animator from '../core/core.animator.js';
 import Element from '../core/core.element.js';
 import {addRoundedRectPath} from '../helpers/helpers.canvas.js';
 import {each, noop, isNullOrUndef, isArray, _elementsEqual, isObject} from '../helpers/helpers.core.js';
@@ -459,6 +460,8 @@ function invokeCallbackWithFallback(callbacks, name, ctx, arg) {
   return result;
 }
 
+const getAnimTarget = (anim, value) => anim && anim.active() ? anim._to : value;
+
 export class Tooltip extends Element {
 
   /**
@@ -503,6 +506,7 @@ export class Tooltip extends Element {
   initialize(options) {
     this.options = options;
     this._cachedAnimations = undefined;
+    this._size = undefined;
     this.$context = undefined;
   }
 
@@ -646,14 +650,15 @@ export class Tooltip extends Element {
     let properties;
     let tooltipItems = [];
 
-    if (!active.length) {
+    const position = active.length && positioners[options.position].call(this, active, this._eventPosition);
+
+    if (!position) {
       if (this.opacity !== 0) {
         properties = {
           opacity: 0
         };
       }
     } else {
-      const position = positioners[options.position].call(this, active, this._eventPosition);
       tooltipItems = this._createItems(options);
 
       this.title = this.getTitle(tooltipItems, options);
@@ -1030,26 +1035,25 @@ export class Tooltip extends Element {
   _updateAnimationTarget(options) {
     const chart = this.chart;
     const anims = this.$animations;
-    const animX = anims && anims.x;
-    const animY = anims && anims.y;
-    if (animX || animY) {
-      const position = positioners[options.position].call(this, this._active, this._eventPosition);
-      if (!position) {
-        return;
-      }
-      const size = this._size = getTooltipSize(this, options);
-      const positionAndSize = Object.assign({}, position, this._size);
-      const alignment = determineAlignment(chart, options, positionAndSize);
-      const point = getBackgroundPoint(options, positionAndSize, alignment, chart);
-      if (animX._to !== point.x || animY._to !== point.y) {
-        this.xAlign = alignment.xAlign;
-        this.yAlign = alignment.yAlign;
-        this.width = size.width;
-        this.height = size.height;
-        this.caretX = position.x;
-        this.caretY = position.y;
-        this._resolveAnimations().update(this, point);
-      }
+    if (!anims || !(anims.x || anims.y) || !animator.running(chart)) {
+      return;
+    }
+    const position = positioners[options.position].call(this, this._active, this._eventPosition);
+    if (!position) {
+      return;
+    }
+    const size = this._size || (this._size = getTooltipSize(this, options));
+    const positionAndSize = Object.assign({}, position, size);
+    const alignment = determineAlignment(chart, options, positionAndSize);
+    const point = getBackgroundPoint(options, positionAndSize, alignment, chart);
+    if (getAnimTarget(anims.x, this.x) !== point.x || getAnimTarget(anims.y, this.y) !== point.y) {
+      this.xAlign = alignment.xAlign;
+      this.yAlign = alignment.yAlign;
+      this.width = size.width;
+      this.height = size.height;
+      this.caretX = position.x;
+      this.caretY = position.y;
+      this._resolveAnimations().update(this, point);
     }
   }
 
