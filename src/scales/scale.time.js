@@ -33,11 +33,16 @@ const UNITS = /** @type Unit[] */ /* #__PURE__ */ (Object.keys(INTERVALS));
 
 const CANARY_TIMESTAMP = 1752622245789; // 2025-07-15T23:30:45.789Z
 const CANARY_WINTER = 1736904645789; // 2025-01-15T01:30:45.789Z
+const CANARY_ISO_SUMMER = '2025-07-15T12:00:00';
+const CANARY_ISO_WINTER = '2025-01-15T12:00:00';
+const DATE_FAST_LIMIT = 8.63e15;
 const SNAP_TAG = {};
 const SNAP_ERR = {};
 
 /** @type {WeakMap<TimeScale, {adapterCtor: any, formatFn: any, signature: string, optSnap: any, minorMap: Map<number, string>, majorMap: Map<number, string>}>} */
 const formatCaches = new WeakMap();
+/** @type {WeakMap<TimeScale, any>} */
+const parseCaches = new WeakMap();
 const origGetAllParsed = DatasetController.prototype.getAllParsedValues;
 let origTickFormat;
 let origNormalize;
@@ -601,6 +606,287 @@ function mergeDatasetTimestamps(scale, metas) {
 }
 
 /**
+ * @param {DateAdapter} adapter
+ * @param {*} input
+ * @param {*} parser
+ * @return {number | null}
+ */
+function parseAdapter(adapter, input, parser) {
+  return typeof parser === 'string'
+    ? adapter.parse(input, parser)
+    : adapter.parse(input);
+}
+
+/**
+ * @param {DateAdapter} adapter
+ * @param {number} value
+ * @param {*} round
+ * @param {*} isoWeekday
+ * @return {number}
+ */
+function roundTimestamp(adapter, value, round, isoWeekday) {
+  return round === 'week' && (isNumber(isoWeekday) || isoWeekday === true)
+    ? adapter.startOf(value, 'isoWeek', isoWeekday)
+    : adapter.startOf(value, round);
+}
+
+/**
+ * @param {DateAdapter} adapter
+ * @param {*} input
+ * @param {any} opts
+ * @return {number}
+ */
+function parseUncached(adapter, input, opts) {
+  const {parser, round, isoWeekday} = opts;
+  let value = typeof parser === 'function' ? parser(input) : input;
+  if (!isFinite(value)) {
+    value = parseAdapter(adapter, value, parser);
+  }
+  if (value === null) {
+    return null;
+  }
+  return +(round ? roundTimestamp(adapter, value, round, isoWeekday) : value);
+}
+
+/**
+ * @param {DateAdapter} adapter
+ * @param {string} parser
+ * @return {string}
+ */
+function parserLocaleCanary(adapter, parser) {
+  const dtFmt = adapter.formats().datetime;
+  return '\0' + adapter.format(CANARY_TIMESTAMP, parser)
+    + '\0' + adapter.format(CANARY_WINTER, parser)
+    + (dtFmt ? '\0' + adapter.format(CANARY_TIMESTAMP, dtFmt) : '');
+}
+
+/**
+ * @param {DateAdapter} adapter
+ * @param {any} opts
+ * @return {string | null}
+ */
+function buildParseCanary(adapter, opts) {
+  const {parser, round, isoWeekday} = opts;
+  try {
+    const s = parseAdapter(adapter, CANARY_ISO_SUMMER, parser);
+    const w = parseAdapter(adapter, CANARY_ISO_WINTER, parser);
+    if (s === null || w === null || !Number.isFinite(+s) || !Number.isFinite(+w) || +s === +w) {
+      return null;
+    }
+    let sig = round
+      ? s + '\0' + w + '\0' + roundTimestamp(adapter, s, round, isoWeekday) + '\0' + roundTimestamp(adapter, w, round, isoWeekday)
+      : s + '\0' + w;
+    if (typeof parser === 'string') {
+      sig += parserLocaleCanary(adapter, parser);
+    }
+    return sig;
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
+ * @param {DateAdapter} adapter
+ * @return {number}
+ */
+function verifyDateFast(adapter) {
+  try {
+    return adapter.parse(new Date(CANARY_TIMESTAMP)) === CANARY_TIMESTAMP
+      && adapter.parse(new Date(CANARY_WINTER)) === CANARY_WINTER
+      && adapter.parse(new Date(NaN)) === null ? 1 : 0;
+  } catch (e) {
+    return 0;
+  }
+}
+
+/**
+ * @param {TimeScale} scale
+ * @param {*} parser
+ * @param {number} upId
+ */
+function openParseCache(scale, parser, upId) {
+  if (typeof parser === 'function') {
+    parseCaches.delete(scale);
+    return;
+  }
+  let e = parseCaches.get(scale);
+  if (!e) {
+    e = {map: null, n: 0, peak: 0};
+    parseCaches.set(scale, e);
+  } else if (e.n > 0) {
+    e.peak = e.n;
+    e.n = 0;
+  }
+  e.on = true;
+  e.up = upId;
+  e.st = -1;
+  e.df = -1;
+}
+
+/**
+ * @param {TimeScale} scale
+ */
+function closeParseCache(scale) {
+  const e = parseCaches.get(scale);
+  if (e) {
+    e.on = false;
+    e.up = 0;
+    e.ad = e.da = e.po = null;
+    if (e.map && e.n > 0) {
+      trimCache(e.map, Math.max(e.n, e.peak, 512) * 2);
+    }
+  }
+}
+
+/**
+ * @param {TimeScale} scale
+ * @return {any}
+ */
+function getActiveParseCache(scale) {
+  const e = parseCaches.get(scale);
+  const chart = /** @type {any} */ (scale.chart);
+  return e && e.on && (!e.up || (chart && chart._up === e.up)) ? e : null;
+}
+
+/**
+ * @param {any} e
+ * @param {DateAdapter} adapter
+ * @param {any} opts
+ * @return {boolean}
+ */
+function sameParseConfig(e, adapter, opts) {
+  return e.pf === adapter.parse
+    && e.sf === adapter.startOf
+    && e.p === opts.parser
+    && e.r === opts.round
+    && e.w === opts.isoWeekday;
+}
+
+/**
+ * @param {any} e
+ * @param {DateAdapter} adapter
+ * @param {any} opts
+ * @return {boolean}
+ */
+function isStringHot(e, adapter, opts) {
+  return e.st >= 0 && e.ad === adapter && e.po === opts && sameParseConfig(e, adapter, opts);
+}
+
+/**
+ * @param {any} e
+ * @param {DateAdapter} adapter
+ * @param {any} opts
+ * @param {string | null} sig
+ * @param {*} snap
+ * @return {boolean}
+ */
+function canReuseStringMap(e, adapter, opts, sig, snap) {
+  return snap !== SNAP_ERR
+    && !!e.map
+    && e.ctor === adapter.constructor
+    && sameParseConfig(e, adapter, opts)
+    && e.sig === sig
+    && sameSnapshot(e.snap, snap);
+}
+
+/**
+ * @param {any} e
+ * @param {DateAdapter} adapter
+ * @param {any} opts
+ * @return {Map<string, number> | null}
+ */
+function ensureStringCache(e, adapter, opts) {
+  if (isStringHot(e, adapter, opts)) {
+    return e.st ? e.map : null;
+  }
+  const sig = buildParseCanary(adapter, opts);
+  const snap = sig !== null ? snapshotAdapterOptions(adapter.options) : SNAP_ERR;
+  const reuse = canReuseStringMap(e, adapter, opts, sig, snap);
+  e.ad = adapter;
+  e.po = opts;
+  e.ctor = adapter.constructor;
+  e.pf = adapter.parse;
+  e.sf = adapter.startOf;
+  e.p = opts.parser;
+  e.r = opts.round;
+  e.w = opts.isoWeekday;
+  if (snap === SNAP_ERR) {
+    e.st = 0;
+    e.map = null;
+    return null;
+  }
+  if (!reuse) {
+    e.sig = sig;
+    e.snap = snap;
+    e.map = new Map();
+  }
+  e.st = 1;
+  return e.map;
+}
+
+/**
+ * @param {any} e
+ * @param {DateAdapter} adapter
+ * @param {string} input
+ * @param {any} opts
+ * @return {number}
+ */
+function parseStringCached(e, adapter, input, opts) {
+  const map = ensureStringCache(e, adapter, opts);
+  if (!map) {
+    return parseUncached(adapter, input, opts);
+  }
+  e.n++;
+  let value = map.get(input);
+  if (value === undefined) {
+    value = parseUncached(adapter, input, opts);
+    trimCache(map, Math.max(e.n, e.peak, 512) * 2 - 1);
+    map.set(input, value);
+  }
+  return value;
+}
+
+/**
+ * @param {any} e
+ * @param {DateAdapter} adapter
+ * @param {Date} input
+ * @return {number | null | undefined}
+ */
+function parseDateFast(e, adapter, input) {
+  if (e.df < 0 || e.da !== adapter || e.dp !== adapter.parse) {
+    e.da = adapter;
+    e.dp = adapter.parse;
+    e.df = verifyDateFast(adapter);
+  }
+  if (e.df !== 1) {
+    return undefined;
+  }
+  const t = input.getTime();
+  return Number.isNaN(t) ? null : Math.abs(t) < DATE_FAST_LIMIT ? t : undefined;
+}
+
+/**
+ * @param {TimeScale} scale
+ * @param {DateAdapter} adapter
+ * @param {*} input
+ * @param {any} opts
+ * @return {number | null | undefined}
+ */
+function tryParseCached(scale, adapter, input, opts) {
+  const e = getActiveParseCache(scale);
+  if (!e) {
+    return undefined;
+  }
+  if (typeof input === 'string') {
+    return parseStringCached(e, adapter, input, opts);
+  }
+  if (!opts.parser && !opts.round && input instanceof Date) {
+    return parseDateFast(e, adapter, input);
+  }
+  return undefined;
+}
+
+/**
  * @param {TimeScale} scale
  * @param {*} input
  * @return {number}
@@ -609,33 +895,19 @@ function parse(scale, input) {
   if (isNullOrUndef(input)) {
     return null;
   }
-
+  const opts = scale._parseOpts;
+  const {parser, round} = opts;
+  if (typeof input === 'number' && !parser && !round && Number.isFinite(input)) {
+    return input;
+  }
   const adapter = scale._adapter;
-  const {parser, round, isoWeekday} = scale._parseOpts;
-  let value = input;
-
-  if (typeof parser === 'function') {
-    value = parser(value);
+  if (typeof parser !== 'function') {
+    const cached = tryParseCached(scale, adapter, input, opts);
+    if (cached !== undefined) {
+      return cached;
+    }
   }
-
-  // Only parse if it's not a timestamp already
-  if (!isFinite(value)) {
-    value = typeof parser === 'string'
-      ? adapter.parse(value, parser)
-      : adapter.parse(value);
-  }
-
-  if (value === null) {
-    return null;
-  }
-
-  if (round) {
-    value = round === 'week' && (isNumber(isoWeekday) || isoWeekday === true)
-      ? adapter.startOf(value, 'isoWeek', isoWeekday)
-      : adapter.startOf(value, round);
-  }
-
-  return +value;
+  return parseUncached(adapter, input, opts);
 }
 
 /**
@@ -912,8 +1184,16 @@ export default class TimeScale extends Scale {
       round: time.round,
       isoWeekday: time.isoWeekday
     };
-
-    super.init(scaleOpts);
+    const chart = /** @type {any} */ (this.chart);
+    const upId = (chart && chart._up) || 0;
+    openParseCache(this, time.parser, upId);
+    try {
+      super.init(scaleOpts);
+    } finally {
+      if (!upId) {
+        closeParseCache(this);
+      }
+    }
 
     this._normalized = opts.normalized;
   }
@@ -937,6 +1217,11 @@ export default class TimeScale extends Scale {
       labels: [],
       all: []
     };
+  }
+
+  afterUpdate() {
+    closeParseCache(this);
+    super.afterUpdate();
   }
 
   determineDataLimits() {
@@ -1178,6 +1463,7 @@ export default class TimeScale extends Scale {
     if (!ilen) {
       if (!this.ticks || !this.ticks.length) {
         formatCaches.delete(this);
+        parseCaches.delete(this);
       }
       return;
     }
@@ -1309,8 +1595,22 @@ export default class TimeScale extends Scale {
     }
 
     const labels = this.getLabels();
-    for (i = 0, ilen = labels.length; i < ilen; ++i) {
-      timestamps.push(parse(this, labels[i]));
+    ilen = labels.length;
+    if (!ilen) {
+      return (this._cache.labels = timestamps);
+    }
+    const wasActive = !!getActiveParseCache(this);
+    if (!wasActive) {
+      openParseCache(this, this._parseOpts.parser, 0);
+    }
+    try {
+      for (i = 0; i < ilen; ++i) {
+        timestamps.push(parse(this, labels[i]));
+      }
+    } finally {
+      if (!wasActive) {
+        closeParseCache(this);
+      }
     }
 
     return (this._cache.labels = this._normalized ? timestamps : this.normalize(timestamps));

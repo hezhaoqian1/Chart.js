@@ -125,6 +125,28 @@ function notifyAfterUpdate(chart, mode) {
   }
 }
 
+let updateGen = 0;
+
+/**
+ * @param {any} chart
+ * @param {number | undefined} id
+ * @return {number | undefined}
+ */
+function setUpdateGen(chart, id) {
+  const prev = chart._up;
+  chart._up = id;
+  return prev;
+}
+
+function replayHover(chart) {
+  const {_active, _lastEvent} = chart;
+  if (_lastEvent) {
+    chart._eventHandler(_lastEvent, true);
+  } else if (_active.length) {
+    chart._updateHoverStyles(_active, _active, true);
+  }
+}
+
 class Chart {
 
   static defaults = defaults;
@@ -507,67 +529,64 @@ class Chart {
   }
 
   update(mode) {
-    setHitChart(this, 1);
-    const config = this.config;
+    const prev = setUpdateGen(this, ++updateGen);
+    try {
+      setHitChart(this, 1);
+      const config = this.config;
 
-    config.update();
-    const options = this._options = config.createResolver(config.chartOptionScopes(), this.getContext());
-    const animsDisabled = this._animationsDisabled = !options.animation;
+      config.update();
+      const options = this._options = config.createResolver(config.chartOptionScopes(), this.getContext());
+      const animsDisabled = this._animationsDisabled = !options.animation;
 
-    this._updateScales();
-    this._checkEventBindings();
-    this._updateHiddenIndices();
+      this._updateScales();
+      this._checkEventBindings();
+      this._updateHiddenIndices();
 
-    // plugins options references might have change, let's invalidate the cache
-    // https://github.com/chartjs/Chart.js/issues/5111#issuecomment-355934167
-    this._plugins.invalidate();
+      // plugins options references might have change, let's invalidate the cache
+      // https://github.com/chartjs/Chart.js/issues/5111#issuecomment-355934167
+      this._plugins.invalidate();
 
-    if (this.notifyPlugins('beforeUpdate', {mode, cancelable: true}) === false) {
-      return;
+      if (this.notifyPlugins('beforeUpdate', {mode, cancelable: true}) === false) {
+        return;
+      }
+
+      // Make sure dataset controllers are updated and new controllers are reset
+      const newControllers = this.buildOrUpdateControllers();
+
+      this.notifyPlugins('beforeElementsUpdate');
+
+      // Make sure all dataset controllers have correct meta data counts
+      let minPadding = 0;
+      for (let i = 0, ilen = this.data.datasets.length; i < ilen; i++) {
+        const {controller} = this.getDatasetMeta(i);
+        const reset = !animsDisabled && newControllers.indexOf(controller) === -1;
+        // New controllers will be reset after the layout pass, so we only want to modify
+        // elements added to new datasets
+        controller.buildOrUpdateElements(reset);
+        minPadding = options.layout.autoPadding ? Math.max(+controller.getMaxOverflow(), minPadding) : 0;
+      }
+      this._updateLayout(this._minPadding = minPadding);
+
+      // Only reset the controllers if we have animations
+      if (!animsDisabled) {
+        // Can only reset the new controllers after the scales have been updated
+        // Reset is done to get the starting point for the initial animation
+        each(newControllers, (controller) => {
+          controller.reset();
+        });
+      }
+
+      this._updateDatasets(mode);
+
+      // Do this before render so that any plugins that need final scale updates can use it
+      notifyAfterUpdate(this, mode);
+
+      this._layers.sort(compare2Level('z', '_idx'));
+      replayHover(this);
+      this.render();
+    } finally {
+      setUpdateGen(this, prev);
     }
-
-    // Make sure dataset controllers are updated and new controllers are reset
-    const newControllers = this.buildOrUpdateControllers();
-
-    this.notifyPlugins('beforeElementsUpdate');
-
-    // Make sure all dataset controllers have correct meta data counts
-    let minPadding = 0;
-    for (let i = 0, ilen = this.data.datasets.length; i < ilen; i++) {
-      const {controller} = this.getDatasetMeta(i);
-      const reset = !animsDisabled && newControllers.indexOf(controller) === -1;
-      // New controllers will be reset after the layout pass, so we only want to modify
-      // elements added to new datasets
-      controller.buildOrUpdateElements(reset);
-      minPadding = options.layout.autoPadding ? Math.max(+controller.getMaxOverflow(), minPadding) : 0;
-    }
-    this._updateLayout(this._minPadding = minPadding);
-
-    // Only reset the controllers if we have animations
-    if (!animsDisabled) {
-      // Can only reset the new controllers after the scales have been updated
-      // Reset is done to get the starting point for the initial animation
-      each(newControllers, (controller) => {
-        controller.reset();
-      });
-    }
-
-    this._updateDatasets(mode);
-
-    // Do this before render so that any plugins that need final scale updates can use it
-    notifyAfterUpdate(this, mode);
-
-    this._layers.sort(compare2Level('z', '_idx'));
-
-    // Replay last event from before update, or set hover styles on active elements
-    const {_active, _lastEvent} = this;
-    if (_lastEvent) {
-      this._eventHandler(_lastEvent, true);
-    } else if (_active.length) {
-      this._updateHoverStyles(_active, _active, true);
-    }
-
-    this.render();
   }
 
   /**
