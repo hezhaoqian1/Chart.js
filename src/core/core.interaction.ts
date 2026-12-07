@@ -2,7 +2,7 @@ import {_lookupByKey, _rlookupByKey} from '../helpers/helpers.collection.js';
 import {getRelativePosition} from '../helpers/helpers.dom.js';
 import {_angleBetween, getAngleFromPoint} from '../helpers/helpers.math.js';
 import {_isPointInArea, isFinite} from '../helpers/index.js';
-import {_expand, _findDefined, _lookupAxis} from '../helpers/helpers.lookup.js';
+import {_expand, _lookupAxis} from '../helpers/helpers.lookup.js';
 import type {LookupTable} from '../helpers/helpers.lookup.js';
 import animator from './core.animator.js';
 import {_fn} from './core.fast.js';
@@ -47,6 +47,15 @@ function getSortedScale(metaset: SortedMeta, position: Point): AxisScale | null 
     ? iScale : null;
 }
 
+type CartesianAxis = 'xy' | 'x' | 'y';
+type ItemHandler = (element: Element & VisualElement, datasetIndex: number, index: number) => void;
+
+const isCartesian = (axis: string): axis is CartesianAxis =>
+  axis === 'xy' || axis === 'x' || axis === 'y';
+
+const intersectAxis = (axis: string, intersect?: boolean) =>
+  intersect && isCartesian(axis) ? 'xy' : axis;
+
 type StyledMap = Map<{options?: Record<string, number>}, number>;
 
 function pointRange(o: Record<string, number> | undefined): number {
@@ -56,7 +65,6 @@ function pointRange(o: Record<string, number> | undefined): number {
 function getSharedRange(
   metaset: ChartMeta & {_st?: StyledMap | false},
   axis: string,
-  iScale: AxisScale | null,
   intersect?: boolean,
   useFinalPosition?: boolean
 ): number {
@@ -65,7 +73,7 @@ function getSharedRange(
   const st = metaset._st;
   const isPoint = () => el && shared && el._pt && st !== false
     && el.inRange === _fn[4] && el.inXRange === _fn[6] && el.inYRange === _fn[7] && el.getProps === _fn[8];
-  if (!intersect || useFinalPosition || (axis !== 'xy' && (!iScale || axis !== iScale.axis)) || !isPoint()) {
+  if (!intersect || useFinalPosition || !isCartesian(axis) || !isPoint()) {
     return -1;
   }
   let max = pointRange(shared);
@@ -77,27 +85,75 @@ function getSharedRange(
   return max;
 }
 
+function findUnskipped(data: InteractionElement[], start: number, step: -1 | 1): number {
+  for (let i = start, len = data.length; i >= 0 && i < len; i += step) {
+    if (!data[i].skip) {
+      return i;
+    }
+  }
+  return start;
+}
+
+function evaluateRangeAxis(
+  data: InteractionElement[],
+  datasetIndex: number,
+  lo: number,
+  hi: number,
+  handler: ItemHandler,
+  position: Point,
+  range: number,
+  axis: string
+): void {
+  const {x: mx, y: my} = position;
+  const isX = axis === 'x';
+  const isXY = axis === 'xy';
+  const target = isX ? mx : my;
+  for (let j = lo; j <= hi; ++j) {
+    const el = data[j];
+    if (!el.skip && abs(target - (isX ? el.x : el.y)) < range && (!isXY || abs(mx - el.x) < range)) {
+      handler(el, datasetIndex, j);
+    }
+  }
+}
+
 function evaluateRange(
   data: InteractionElement[],
   datasetIndex: number,
   lo: number,
   hi: number,
-  handler: (element: Element & VisualElement, datasetIndex: number, index: number) => void,
+  handler: ItemHandler,
   position?: Point,
-  range?: number
+  range?: number,
+  axis?: string
 ): void {
   if (range === 0) {
     return;
   }
-  const filter = range > 0;
-  const mx = filter ? position.x : 0;
-  const my = filter ? position.y : 0;
+  if (range > 0) {
+    evaluateRangeAxis(data, datasetIndex, lo, hi, handler, position, range, axis);
+    return;
+  }
   for (let j = lo; j <= hi; ++j) {
     const element = data[j];
-    if (!element.skip && (!filter || (abs(my - element.y) < range && abs(mx - element.x) < range))) {
+    if (!element.skip) {
       handler(element, datasetIndex, j);
     }
   }
+}
+
+function evaluateSorted1D(
+  data: InteractionElement[],
+  datasetIndex: number,
+  iScale: AxisScale,
+  position: Point,
+  handler: ItemHandler
+): void {
+  const sAxis = iScale.axis as 'x' | 'y';
+  const tbl = data as unknown as LookupTable;
+  const res = (iScale._reversePixels ? _rlookupByKey : _lookupByKey)(tbl, sAxis, position[sAxis]);
+  const lo = _expand(tbl, sAxis, findUnskipped(data, res.lo, -1), -1);
+  const hi = _expand(tbl, sAxis, findUnskipped(data, res.hi, 1), 1);
+  evaluateRange(data, datasetIndex, lo, hi, handler);
 }
 
 /**
@@ -123,23 +179,22 @@ function evaluateInteractionItems(
     let lo = 0;
     let hi = data.length - 1;
     const iScale = getSortedScale(metaset, position);
-    const range = getSharedRange(metaset, axis, iScale, intersect, anim);
+    const range = getSharedRange(metaset, axis, intersect, anim);
     if (iScale) {
       const searchAxis = iScale.axis as 'x' | 'y';
-      const value = position[searchAxis];
-      const reverse = iScale._reversePixels;
-
       if (!intersect && axis === searchAxis) {
-        const res = (reverse ? _rlookupByKey : _lookupByKey)(data as unknown as LookupTable, searchAxis, value);
-        lo = _expand(data as unknown as LookupTable, searchAxis, _findDefined(metaset, res.lo, -1), -1);
-        hi = _expand(data as unknown as LookupTable, searchAxis, _findDefined(metaset, res.hi, 1), 1);
-      } else if (range >= 0) {
+        evaluateSorted1D(data, metaset.index, iScale, position, handler);
+        continue;
+      }
+      if (range > 0 && (axis === 'xy' || axis === searchAxis)) {
+        const value = position[searchAxis];
+        const reverse = iScale._reversePixels;
         const delta = reverse ? -range : range;
         lo = _lookupAxis(data as unknown as LookupTable, searchAxis, reverse, value - delta);
         hi = _lookupAxis(data as unknown as LookupTable, searchAxis, reverse, value + delta, true);
       }
     }
-    evaluateRange(data, metaset.index, lo, hi, handler, position, axis === 'xy' ? range : -1);
+    evaluateRange(data, metaset.index, lo, hi, handler, position, range, axis);
   }
 }
 
@@ -174,7 +229,7 @@ function getIntersectItems(
     }
   };
 
-  evaluateInteractionItems(chart, axis, position, evaluationFunc, true, useFinalPosition);
+  evaluateInteractionItems(chart, intersectAxis(axis, true), position, evaluationFunc, true, useFinalPosition);
   return items;
 }
 
@@ -205,42 +260,53 @@ function getNearestRadialItems(chart: Chart, position: Point, axis: string, useF
   return items;
 }
 
-function searchUnsortedXY(
+const isFastPoint = (el: InteractionElement | undefined) =>
+  !!(el && el._pt && el.getCenterPoint === _fn[5] && el.getProps === _fn[8]);
+
+function sortTail(items: InteractionItem[], start: number): void {
+  if (items.length - start <= 1) {
+    return;
+  }
+  if (start === 0) {
+    items.sort((a, b) => a.index - b.index);
+    return;
+  }
+  const tail = items.splice(start).sort((a, b) => a.index - b.index);
+  for (let i = 0, len = tail.length; i < len; ++i) {
+    items.push(tail[i]);
+  }
+}
+
+function searchUnsorted(
   data: InteractionElement[],
   index: number,
   position: Point,
+  axis: CartesianAxis,
   getMinDist: () => number,
-  evaluate: (element: InteractionElement, datasetIndex: number, index: number) => void
+  evaluate: ItemHandler
 ): void {
   const {x: mx, y: my} = position;
+  const isX = axis === 'x';
+  const isXY = axis === 'xy';
+  const target = isX ? mx : my;
   let d = getMinDist();
   for (let j = 0, len = data.length; j < len; ++j) {
     const el = data[j];
-    if (!el.skip && abs(mx - el.x) <= d && abs(my - el.y) <= d) {
+    if (!el.skip && abs(target - (isX ? el.x : el.y)) <= d && (!isXY || abs(mx - el.x) <= d)) {
       evaluate(el, index, j);
       d = getMinDist();
     }
   }
 }
 
-function searchNearestXY(
-  metaset: ChartMeta,
+function searchSortedAxis(
+  data: InteractionElement[],
+  index: number,
+  iScale: AxisScale,
   position: Point,
   getMinDist: () => number,
-  evaluate: (element: InteractionElement, datasetIndex: number, index: number) => void
+  evaluate: ItemHandler
 ): void {
-  const {index, data} = metaset;
-  const first = data[0] as InteractionElement | undefined;
-  if (!first || first.getCenterPoint !== _fn[5] || first.getProps !== _fn[8]) {
-    evaluateRange(data as InteractionElement[], index, 0, data.length - 1, evaluate);
-    return;
-  }
-  const iScale = getSortedScale(metaset, position);
-  if (!iScale) {
-    searchUnsortedXY(data as InteractionElement[], index, position, getMinDist, evaluate);
-    return;
-  }
-
   const axis = iScale.axis as 'x' | 'y';
   const target = position[axis];
   const {lo} = (iScale._reversePixels ? _rlookupByKey : _lookupByKey)(data as unknown as LookupTable, axis, target);
@@ -249,7 +315,7 @@ function searchNearestXY(
     if (idx < 0 || idx >= len) {
       return false;
     }
-    const el = data[idx] as InteractionElement;
+    const el = data[idx];
     if (el.skip) {
       return true;
     }
@@ -264,6 +330,35 @@ function searchNearestXY(
     left = step(left) ? left - 1 : -1;
     right = step(right) ? right + 1 : len;
   }
+}
+
+function searchNearest(
+  metaset: ChartMeta,
+  axis: CartesianAxis,
+  position: Point,
+  getMinDist: () => number,
+  evaluate: ItemHandler,
+  anim?: boolean
+): boolean {
+  const {index} = metaset;
+  const data = metaset.data as InteractionElement[];
+  const iScale = getSortedScale(metaset, position);
+  const sameAxis = !!(iScale && axis === iScale.axis);
+  if (isFastPoint(data[0])) {
+    if (iScale && (sameAxis || axis === 'xy')) {
+      searchSortedAxis(data, index, iScale, position, getMinDist, evaluate);
+      return true;
+    }
+    if (!anim) {
+      searchUnsorted(data, index, position, axis, getMinDist, evaluate);
+      return false;
+    }
+  } else if (sameAxis) {
+    evaluateSorted1D(data, index, iScale, position, evaluate);
+    return false;
+  }
+  evaluateRange(data, index, 0, data.length - 1, evaluate);
+  return false;
 }
 
 /**
@@ -320,17 +415,17 @@ function getNearestItems(
     }
   }
 
-  if (axis !== 'xy' || intersect || hasFinalAnims(chart, useFinalPosition)) {
-    evaluateInteractionItems(chart, axis, position, evaluationFunc, intersect, useFinalPosition);
+  if (!isCartesian(axis) || intersect) {
+    evaluateInteractionItems(chart, intersectAxis(axis, intersect), position, evaluationFunc, intersect, useFinalPosition);
     return items;
   }
 
+  const anim = hasFinalAnims(chart, useFinalPosition);
   const getMinDist = () => minDistance;
   for (const metaset of chart.getSortedVisibleDatasetMetas() as ChartMeta[]) {
     dsStart = items.length;
-    searchNearestXY(metaset, position, getMinDist, evaluationFunc);
-    if (items.length - dsStart > 1) {
-      items.push(...items.splice(dsStart).sort((a, b) => a.index - b.index));
+    if (searchNearest(metaset, axis, position, getMinDist, evaluationFunc, anim)) {
+      sortTail(items, dsStart);
     }
   }
   return items;
