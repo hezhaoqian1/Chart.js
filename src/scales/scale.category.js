@@ -1,14 +1,13 @@
 import Scale from '../core/core.scale.js';
 import {isArray, isNullOrUndef, valueOrDefault, _limitValue} from '../helpers/index.js';
 
+const DUPLICATE = -2;
+
 // A multi-line label is an array of lines; equal lines make the same label.
 const sameLabel = (a, b) => a === b ||
   (isArray(a) && isArray(b) && a.length === b.length && a.every((line, i) => line === b[i]));
 
-function findLabel(labels, raw, fromEnd) {
-  if (!isArray(raw)) {
-    return fromEnd ? labels.lastIndexOf(raw) : labels.indexOf(raw);
-  }
+function findArrayLabel(labels, raw, fromEnd) {
   if (!fromEnd) {
     return labels.findIndex((label) => sameLabel(label, raw));
   }
@@ -19,22 +18,66 @@ function findLabel(labels, raw, fromEnd) {
   return i;
 }
 
-const addIfLabel = (labels, raw, index) => {
-  if (typeof raw === 'string' || isArray(raw)) {
-    index = labels.push(raw) - 1;
-  } else if (isNaN(raw)) {
-    index = null;
+function buildLabelMap(labels) {
+  const map = new Map();
+  const len = labels.length;
+  for (let i = 0; i < len; ++i) {
+    const label = labels[i];
+    if (!isNullOrUndef(label) && !isArray(label) && !Number.isNaN(label)) {
+      map.set(label, map.has(label) ? DUPLICATE : i);
+    }
   }
-  return index;
-};
+  return {labels, map, len};
+}
 
-function findOrAddLabel(labels, raw, index) {
-  const first = findLabel(labels, raw);
-  if (first === -1) {
-    return addIfLabel(labels, raw, index);
+function getLabelCache(scale, labels) {
+  let cache = scale._lm;
+  if (!cache || cache.labels !== labels || cache.len !== labels.length) {
+    cache = scale._lm = buildLabelMap(labels);
   }
-  const last = findLabel(labels, raw, true);
+  return cache;
+}
+
+function findOrAddArrayLabel(scale, labels, raw, index) {
+  const first = findArrayLabel(labels, raw);
+  if (first === -1) {
+    const cache = scale._lm;
+    const synced = cache && cache.labels === labels && cache.len === labels.length;
+    const added = labels.push(raw) - 1;
+    if (synced) {
+      cache.len = labels.length;
+    } else if (cache) {
+      scale._lm = undefined;
+    }
+    return added;
+  }
+  const last = findArrayLabel(labels, raw, true);
   return first !== last ? index : first;
+}
+
+function findOrAddLabel(scale, labels, raw, index) {
+  if (isArray(raw)) {
+    return findOrAddArrayLabel(scale, labels, raw, index);
+  }
+  if (Number.isNaN(raw)) {
+    return null;
+  }
+  let cache = getLabelCache(scale, labels);
+  let hit = cache.map.get(raw);
+  if (hit >= 0 && labels[hit] !== raw) {
+    cache = scale._lm = buildLabelMap(labels);
+    hit = cache.map.get(raw);
+  }
+  if (hit === undefined) {
+    if (typeof raw === 'string') {
+      const added = labels.push(raw) - 1;
+      cache.map.set(raw, added);
+      cache.len = labels.length;
+      return added;
+    }
+    return isNaN(raw) ? null : index;
+  }
+  return hit === DUPLICATE ? index : hit;
 }
 
 const validIndex = (index, max) => index === null ? null : _limitValue(Math.round(index), 0, max);
@@ -69,16 +112,17 @@ export default class CategoryScale extends Scale {
     this._valueRange = 0;
     /** @type {any[]} */
     this._labels = undefined;
+    /** @type {any} */ (this)._lm = undefined;
   }
 
   init(scaleOptions) {
     // The labels found in the data go into this axis' own copy of the label source, so the
     // user's arrays and the other axes never see them. The copy is rebuilt on every update.
-    this._labels = undefined;
+    this._labels = /** @type {any} */ (this)._lm = undefined;
     super.init(scaleOptions);
     // Parsing the bounds in init() may have taken a copy before the data labels are known and
     // before the beforeUpdate hook. Drop it; beforeLayout() parses the bounds again.
-    this._labels = undefined;
+    this._labels = /** @type {any} */ (this)._lm = undefined;
   }
 
   getLabels() {
@@ -101,7 +145,7 @@ export default class CategoryScale extends Scale {
     }
     const labels = this.getLabels();
     index = isFinite(index) && sameLabel(labels[index], raw) ? index
-      : findOrAddLabel(labels, raw, valueOrDefault(index, raw));
+      : findOrAddLabel(this, labels, raw, valueOrDefault(index, raw));
     return validIndex(index, labels.length - 1);
   }
 
