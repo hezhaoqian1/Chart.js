@@ -939,14 +939,14 @@ export default class Scale extends Element {
     if (isStatic) {
       tickFont = toFont(this.options.ticks.setContext(this.getContext()).font);
       fontString = tickFont.string;
-      cache = caches[fontString] || (caches[fontString] = {data: {}, gc: []});
+      cache = caches[fontString] || (caches[fontString] = {data: Object.create(null), gc: []});
       ctx.font = fontString;
     }
     for (let i = 0; i < length; i += increment) {
       if (!isStatic) {
         tickFont = this._resolveTickFontOptions(i);
         fontString = tickFont.string;
-        cache = caches[fontString] || (caches[fontString] = {data: {}, gc: []});
+        cache = caches[fontString] || (caches[fontString] = {data: Object.create(null), gc: []});
         ctx.font = fontString;
       }
       const idx = widths.length;

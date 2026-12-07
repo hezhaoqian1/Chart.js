@@ -44,7 +44,7 @@ export function _measureText(
   string: string
 ) {
   let textWidth = data[string];
-  if (!textWidth) {
+  if (typeof textWidth !== 'number') {
     textWidth = data[string] = ctx.measureText(string).width;
     gc.push(string);
   }
@@ -68,11 +68,11 @@ export function _longestText(
   cache?: {data?: Record<string, number>, garbageCollect?: string[], font?: string}
 ) {
   cache = cache || {};
-  let data = cache.data = cache.data || {};
+  let data = cache.data = cache.data || Object.create(null);
   let gc = cache.garbageCollect = cache.garbageCollect || [];
 
   if (cache.font !== font) {
-    data = cache.data = {};
+    data = cache.data = Object.create(null);
     gc = cache.garbageCollect = [];
     cache.font = font;
   }
@@ -329,7 +329,7 @@ export function _isPointInArea(
 export function clipArea(ctx: CanvasRenderingContext2D, area: TRBL) {
   ctx.save();
   ctx.beginPath();
-  ctx.rect(area.left, area.top, area.right - area.left, area.bottom - area.top);
+  ctx.rect(area.left, area.top, Math.max(0, area.right - area.left), Math.max(0, area.bottom - area.top));
   ctx.clip();
 }
 
@@ -463,22 +463,19 @@ export function renderText(
   ctx.font = font.string;
   setRenderOpts(ctx, opts);
 
+  if (opts.backdrop && lines.length) {
+    drawBackdrop(ctx, opts.backdrop);
+  }
+
   for (i = 0; i < lines.length; ++i) {
     line = lines[i];
-
-    if (opts.backdrop) {
-      drawBackdrop(ctx, opts.backdrop);
-    }
 
     if (stroke) {
       if (opts.strokeColor) {
         ctx.strokeStyle = opts.strokeColor;
       }
 
-      if (!isNullOrUndef(opts.strokeWidth)) {
-        ctx.lineWidth = opts.strokeWidth;
-      }
-
+      ctx.lineWidth = opts.strokeWidth;
       ctx.strokeText(line, x, y, opts.maxWidth);
     }
 

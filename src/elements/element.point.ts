@@ -94,7 +94,7 @@ export default class PointElement extends Element<PointProps, PointOptions & Poi
   draw(ctx: CanvasRenderingContext2D, area: ChartArea) {
     const options = this.options;
 
-    if (this.skip || options.radius < 0.1 || !_isPointInArea(this, area, this.size(options) / 2)) {
+    if (this.skip || options.radius < 0.1 || options.pointStyle === false || !_isPointInArea(this, area, this.size(options) / 2)) {
       return;
     }
 

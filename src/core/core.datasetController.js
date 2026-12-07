@@ -393,7 +393,7 @@ const updateTarget = (ctrl, target, index, props, mode) =>
 function getFastPoints(controller, styled, elements, start, end) {
   const opts = controller._sharedOptions;
   const type = controller.dataElementType;
-  const indices = opts && styled !== false && opts.radius < 0.1 && type && type.prototype.draw === _fn[3] ? [] : null;
+  const indices = opts && styled !== false && (opts.radius < 0.1 || opts.pointStyle === false) && type && type.prototype.draw === _fn[3] ? [] : null;
   if (!styled || !styled.size) {
     return indices;
   }
