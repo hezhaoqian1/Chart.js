@@ -6,6 +6,63 @@ import {isArray} from '../helpers/helpers.core.js';
  * @typedef { import('./core.controller.js').default } Chart
  */
 
+const LINE_PROPS = new Set([
+  'x', 'y', 'skip', 'stop', 'cp1x', 'cp1y', 'cp2x', 'cp2y',
+  'tension', 'capBezierPoints', 'spanGaps', 'stepped', 'cubicInterpolationMode', 'borderDash'
+]);
+
+const isLineAnim = (chart, item) => item._target !== chart.tooltip && LINE_PROPS.has(item._prop);
+
+function hasLineAnim(chart, items) {
+  for (let i = 0; i < items.length; ++i) {
+    if (isLineAnim(chart, items[i])) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function tickItems(chart, anims, date) {
+  const items = anims.items;
+  let draw = false;
+  let lineGeom = false;
+  anims._d = false;
+
+  for (let i = items.length - 1; i >= 0; --i) {
+    const item = items[i];
+    if (item._active) {
+      if (item._total > anims.duration) {
+        // if the animation has been updated and its duration prolonged,
+        // update to total duration of current animations run (for progress event)
+        anims.duration = item._total;
+      }
+      item.tick(date);
+      draw = true;
+      lineGeom = lineGeom || isLineAnim(chart, item);
+    } else {
+      // Remove the item by replacing it with last item and removing the last
+      // A lot faster than splice.
+      items[i] = items[items.length - 1];
+      items.pop();
+    }
+  }
+  anims._lg = lineGeom;
+  return draw;
+}
+
+function resetMetaOnStop(m) {
+  if (m) {
+    if (m._ax) {
+      m._ax = 2;
+    }
+    const d = m.dataset;
+    if (d && (d._path !== undefined || d._pointsUpdated)) {
+      d._path = undefined;
+      d._pointsUpdated = false;
+    }
+  }
+}
+
 function getAnims(animator, chart) {
   const anims = animator._charts.get(chart);
   if (!anims) {
@@ -14,7 +71,7 @@ function getAnims(animator, chart) {
   if (anims._d) {
     anims._d = false;
     if (!(anims.items = anims.items.filter(a => a._active)).length) {
-      anims.running = anims.initial = false;
+      anims.running = anims.initial = anims._lg = false;
     }
   }
   return anims.items.length && anims;
@@ -82,32 +139,7 @@ export class Animator {
       if (!anims.running || !anims.items.length) {
         return;
       }
-      const items = anims.items;
-      let i = items.length - 1;
-      let draw = false;
-      let item;
-      anims._d = false;
-
-      for (; i >= 0; --i) {
-        item = items[i];
-
-        if (item._active) {
-          if (item._total > anims.duration) {
-            // if the animation has been updated and its duration prolonged,
-            // update to total duration of current animations run (for progress event)
-            anims.duration = item._total;
-          }
-          item.tick(date);
-          draw = true;
-        } else {
-          // Remove the item by replacing it with last item and removing the last
-          // A lot faster than splice.
-          items[i] = items[items.length - 1];
-          items.pop();
-        }
-      }
-
-      if (draw) {
+      if (tickItems(chart, anims, date)) {
         chart.draw();
         if (anims.running) {
           this._notify(chart, anims, date, 'progress');
@@ -142,6 +174,7 @@ export class Animator {
       anims = {
         running: false,
         initial: true,
+        _lg: false,
         items: [],
         listeners: {
           complete: [],
@@ -171,7 +204,9 @@ export class Animator {
     if (!items || !items.length) {
       return;
     }
-    this._getAnims(chart).items.push(...items);
+    const anims = this._getAnims(chart);
+    anims.items.push(...items);
+    anims._lg = anims._lg || hasLineAnim(chart, items);
   }
 
   /**
@@ -213,11 +248,9 @@ export class Animator {
     }
     anims.items.forEach(a => a.cancel());
     anims.items = [];
-    anims.running = false;
+    anims.running = anims._lg = false;
     for (const m of chart._metasets || []) {
-      if (m && m._ax) {
-        m._ax = 2;
-      }
+      resetMetaOnStop(m);
     }
     this._notify(chart, anims, Date.now(), 'complete');
   }

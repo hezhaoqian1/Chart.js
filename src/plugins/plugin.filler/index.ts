@@ -4,15 +4,25 @@
  * @see https://github.com/chartjs/Chart.js/issues/2440#issuecomment-256461897
  */
 
+import {_reg} from '../../core/core.fast.js';
 import LineElement from '../../elements/element.line.js';
 import {_drawfill} from './filler.drawing.js';
 import {_shouldApplyFill} from './filler.helper.js';
 import {_decodeFill, _resolveTarget} from './filler.options.js';
 
+let reg = 1;
+
+function regFiller(plugin: unknown) {
+  if (reg) {
+    reg = _reg(10, [plugin]);
+  }
+}
+
 export default {
   id: 'filler',
 
   afterDatasetsUpdate(chart, _args, options) {
+    regFiller(this);
     const count = (chart.data.datasets || []).length;
     const sources = [];
     let meta, i, line, source;
@@ -49,6 +59,7 @@ export default {
   },
 
   beforeDraw(chart, _args, options) {
+    regFiller(this);
     const draw = options.drawTime === 'beforeDraw';
     const metasets = chart.getSortedVisibleDatasetMetas();
     const area = chart.chartArea;

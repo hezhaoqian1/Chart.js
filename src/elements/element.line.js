@@ -1,4 +1,6 @@
+import animator from '../core/core.animator.js';
 import Element from '../core/core.element.js';
+import {_fn} from '../core/core.fast.js';
 import {_bezierInterpolation, _pointInLine, _steppedInterpolation} from '../helpers/helpers.interpolation.js';
 import {_computeSegments, _boundSegments} from '../helpers/helpers.segment.js';
 import {_steppedLineTo, _bezierCurveTo} from '../helpers/helpers.canvas.js';
@@ -229,15 +231,103 @@ function _getInterpolationMethod(options) {
   return _pointInLine;
 }
 
-function strokePathWithCache(ctx, line, start, count) {
-  let path = line._path;
-  if (!path) {
-    path = line._path = new Path2D();
-    if (line.path(path, start, count)) {
-      path.closePath();
+const lineCache = new WeakMap();
+
+const isCurved = (options) => (options.tension || options.cubicInterpolationMode === 'monotone') && !options.stepped;
+
+function cpFlags(options, loop, indexAxis, cap) {
+  return (options.cubicInterpolationMode === 'monotone' ? 1 : 0)
+    | (options.spanGaps ? 2 : 0)
+    | (loop ? 4 : 0)
+    | (indexAxis === 'y' ? 8 : 0)
+    | (cap ? 16 : 0);
+}
+
+function sameArea(k, area) {
+  return k[3] === area.left && k[4] === area.top && k[5] === area.right && k[6] === area.bottom;
+}
+
+function sameCpKey(k, len, tension, flags, cap, area) {
+  return !!k && k[0] === len && k[1] === tension && k[2] === flags && (!cap || sameArea(k, area));
+}
+
+function pathFlags(line, options) {
+  return (options.cubicInterpolationMode === 'monotone' ? 1 : 0)
+    | (options.borderDash && options.borderDash.length ? 2 : 0)
+    | (line._decimated ? 4 : 0)
+    | (line._loop ? 8 : 0)
+    | (line._fullLoop ? 16 : 0);
+}
+
+function samePathKey(k, s, c, len, options, flags) {
+  return !!k && k[0] === s && k[1] === c && k[2] === len
+    && k[3] === options.spanGaps && k[4] === options.stepped
+    && k[5] === options.tension && k[6] === flags;
+}
+
+const segInvalid = (k, len, spanGaps, flags) =>
+  !!k && (k[2] !== len || k[3] !== spanGaps || !!((k[6] ^ flags) & 24));
+
+function hasCustomDrawPlugin(chart) {
+  const plugins = chart._plugins && chart._plugins._cache;
+  if (!plugins) {
+    return false;
+  }
+  const filler = _fn[10];
+  for (let i = 0; i < plugins.length; ++i) {
+    const p = plugins[i].plugin;
+    if (p !== filler && (p.beforeDraw || p.beforeDatasetsDraw || p.beforeDatasetDraw)) {
+      return true;
     }
   }
-  setStyle(ctx, line.options);
+  return false;
+}
+
+function isLineAnimating(line) {
+  if (!line.animated) {
+    return false;
+  }
+  const chart = line._chart;
+  if (!chart) {
+    return true;
+  }
+  const anims = animator._charts.get(chart);
+  return !!(anims && anims._lg) || hasCustomDrawPlugin(chart);
+}
+
+function getCache(line) {
+  let entry = lineCache.get(line);
+  if (!entry) {
+    entry = {cp: undefined, path: undefined};
+    lineCache.set(line, entry);
+  }
+  return entry;
+}
+
+function buildPath(line, start, count) {
+  const path = new Path2D();
+  if (line.path(path, start, count)) {
+    path.closePath();
+  }
+  return path;
+}
+
+function strokePathWithCache(ctx, line, start, count) {
+  const options = line.options;
+  const len = line.points.length;
+  const s = start || 0;
+  const c = count || (len - s);
+  const flags = pathFlags(line, options);
+  const cache = getCache(line);
+  let path = line._path;
+  if (!path || !samePathKey(cache.path, s, c, len, options, flags)) {
+    if (segInvalid(cache.path, len, options.spanGaps, flags)) {
+      delete line._segments;
+    }
+    path = line._path = buildPath(line, s, c);
+    cache.path = [s, c, len, options.spanGaps, options.stepped, options.tension, flags];
+  }
+  setStyle(ctx, options);
   ctx.stroke(path);
 }
 
@@ -263,11 +353,15 @@ function strokePathDirect(ctx, line, start, count) {
 
 const usePath2D = typeof Path2D === 'function';
 
-function draw(ctx, line, start, count) {
-  if (usePath2D && !line.options.segment) {
-    strokePathWithCache(ctx, line, start, count);
-  } else {
+function draw(ctx, line, start, count, animating) {
+  if (line.options.segment || !usePath2D) {
     strokePathDirect(ctx, line, start, count);
+  } else if (animating) {
+    const path = buildPath(line, start, count);
+    setStyle(ctx, line.options);
+    ctx.stroke(path);
+  } else {
+    strokePathWithCache(ctx, line, start, count);
   }
 }
 
@@ -329,10 +423,20 @@ export default class LineElement extends Element {
 
   updateControlPoints(chartArea, indexAxis) {
     const options = this.options;
-    if ((options.tension || options.cubicInterpolationMode === 'monotone') && !options.stepped && !this._pointsUpdated) {
+    if (isCurved(options)) {
+      const points = this._points;
       const loop = options.spanGaps ? this._loop : this._fullLoop;
-      _updateBezierControlPoints(this._points, options, chartArea, loop, indexAxis);
-      this._pointsUpdated = true;
+      const cap = !!(options.capBezierPoints && chartArea);
+      const flags = cpFlags(options, loop, indexAxis, cap);
+      const cache = getCache(this);
+      if (!this._pointsUpdated || !sameCpKey(cache.cp, points.length, options.tension, flags, cap, chartArea)) {
+        _updateBezierControlPoints(points, options, chartArea, loop, indexAxis);
+        this._pointsUpdated = true;
+        cache.cp = cap
+          ? [points.length, options.tension, flags, chartArea.left, chartArea.top, chartArea.right, chartArea.bottom]
+          : [points.length, options.tension, flags];
+        this._path = undefined;
+      }
     }
   }
 
@@ -341,6 +445,7 @@ export default class LineElement extends Element {
     delete this._segments;
     delete this._path;
     this._pointsUpdated = false;
+    lineCache.delete(this);
   }
 
   get points() {
@@ -458,17 +563,18 @@ export default class LineElement extends Element {
   draw(ctx, chartArea, start, count) {
     const options = this.options || {};
     const points = this.points || [];
+    const animating = isLineAnimating(this);
 
     if (points.length && options.borderWidth) {
       ctx.save();
 
-      draw(ctx, this, start, count);
+      draw(ctx, this, start, count, animating);
 
       ctx.restore();
     }
 
-    if (this.animated) {
-      // When line is animated, the control points and path are not cached.
+    if (animating) {
+      // When line geometry is animating, control points and path are not cached.
       this._pointsUpdated = false;
       this._path = undefined;
     }

@@ -114,6 +114,17 @@ function setHitChart(chart, keep) {
   return prev;
 }
 
+function notifyAfterUpdate(chart, mode) {
+  chart.notifyPlugins('afterUpdate', {mode});
+  for (const m of chart._metasets) {
+    const d = m && m.dataset;
+    if (d && (d._path !== undefined || d._pointsUpdated || d._segments !== undefined)) {
+      d._path = d._segments = undefined;
+      d._pointsUpdated = false;
+    }
+  }
+}
+
 class Chart {
 
   static defaults = defaults;
@@ -544,7 +555,7 @@ class Chart {
     this._updateDatasets(mode);
 
     // Do this before render so that any plugins that need final scale updates can use it
-    this.notifyPlugins('afterUpdate', {mode});
+    notifyAfterUpdate(this, mode);
 
     this._layers.sort(compare2Level('z', '_idx'));
 
