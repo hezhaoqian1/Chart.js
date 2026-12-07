@@ -395,7 +395,7 @@ export default class Config {
           result.$shared = false;
           context = isFunction(context) ? context() : context;
           // subResolver is passed to scriptable options. It should not resolve to hover options.
-          const options = _attachContext(resolver, context, attach(sub, context));
+          const options = _attachContext(resolver, context, sub === resolver ? undefined : attach(sub, context));
           for (const p of names) {
             result[p] = options[p];
           }

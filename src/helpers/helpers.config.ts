@@ -11,7 +11,9 @@ import type {
   ContextProxy
 } from './helpers.config.types.js';
 import {isArray, isFunction, isObject, resolveObjectKey, _capitalize} from './helpers.core.js';
-import {_ctxCache} from '../core/core.fast.js';
+import {_ctxCache, _reg} from '../core/core.fast.js';
+
+let regWrap = 1;
 
 export * from './helpers.config.types.js';
 
@@ -127,6 +129,9 @@ export function _attachContext<
   subProxy?: ContextProxy<T, R>,
   descriptorDefaults?: DescriptorDefaults
 ) {
+  if (regWrap) {
+    regWrap = _reg(11, [_finalizeValue]);
+  }
   const desc = _descriptors(proxy, descriptorDefaults);
   const handler: ProxyHandler<ContextCache<T, R>> = {
     /**
@@ -241,26 +246,41 @@ function _cache(target: AnyObject, prop: string, value: unknown) {
   return value;
 }
 
-function _resolveWithContext(
-  target: ContextCache,
+function _finalizeValue(
   prop: string,
-  receiver: AnyObject
+  value: unknown,
+  target: ContextCache,
+  scriptable?: boolean
 ) {
   const {_proxy, _context, _subProxy, _descriptors: descriptors} = target;
-  let value = _proxy[prop]; // resolve from proxy
-
-  // resolve with context
-  if (isFunction(value) && descriptors.isScriptable(prop)) {
-    value = _resolveScriptable(prop, value, target, receiver);
+  if (scriptable && needsSubResolver(prop, value)) {
+    // When scriptable option returns an object, create a resolver on that.
+    value = createSubResolver(_proxy._scopes, _proxy, prop, value);
   }
   if (isArray(value) && value.length) {
     value = _resolveArray(prop, value, target, descriptors.isIndexable);
   }
   if (needsSubResolver(prop, value)) {
     // if the resolved value is an object, create a sub resolver for it
-    value = _attachContext(value, _context, _subProxy && _subProxy[prop], descriptors);
+    value = _attachContext(value as ResolverProxy, _context, _subProxy && _subProxy[prop], descriptors);
   }
   return value;
+}
+
+function _resolveWithContext(
+  target: ContextCache,
+  prop: string,
+  receiver: AnyObject
+) {
+  const {_proxy, _descriptors: descriptors} = target;
+  let value = _proxy[prop]; // resolve from proxy
+
+  // resolve with context
+  const scriptable = isFunction(value) && descriptors.isScriptable(prop);
+  if (scriptable) {
+    value = _resolveScriptable(prop, value, target, receiver);
+  }
+  return _finalizeValue(prop, value, target, scriptable);
 }
 
 function _resolveScriptable(
@@ -269,18 +289,14 @@ function _resolveScriptable(
   target: ContextCache,
   receiver: AnyObject
 ) {
-  const {_proxy, _context, _subProxy} = target;
+  const {_context, _subProxy} = target;
   const _stack = target._stack || (target._stack = new Set());
   if (_stack.has(prop)) {
     throw new Error('Recursion detected: ' + Array.from(_stack).join('->') + '->' + prop);
   }
   _stack.add(prop);
-  let value = getValue(_context, _subProxy || receiver);
+  const value = getValue(_context, _subProxy || receiver);
   _stack.delete(prop);
-  if (needsSubResolver(prop, value)) {
-    // When scriptable option returns an object, create a resolver on that.
-    value = createSubResolver(_proxy._scopes, _proxy, prop, value);
-  }
   return value;
 }
 

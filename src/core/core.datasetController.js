@@ -1,9 +1,9 @@
 import Animations, {_animationsNeedContext} from './core.animations.js';
 import {_cancelAnims} from './core.animator.js';
 import defaults from './core.defaults.js';
-import {_fn} from './core.fast.js';
+import {_ctxCache, _fn} from './core.fast.js';
 import {isArray, isFinite, isFunction, isNullOrUndef, isObject, valueOrDefault, resolveObjectKey, defined} from '../helpers/helpers.core.js';
-import {_descriptors} from '../helpers/helpers.config.js';
+import {_attachContext, _descriptors} from '../helpers/helpers.config.js';
 import {_lookupByKey, listenArrayEvents, unlistenArrayEvents} from '../helpers/helpers.collection.js';
 import {createContext, sign} from '../helpers/index.js';
 
@@ -292,42 +292,191 @@ const cloneIfNotShared = (cached, shared) => shared ? cached : Object.assign({},
 let origGetCtx;
 const isIdx = (c, i) => i === (i | 0) && i >= 0 && i < c._cachedMeta.data.length && c.getContext === origGetCtx;
 
-function buildPlan(r, names) {
+const isIdxArr = (v, k, isIndexable) => isArray(v) && isIndexable(k);
+const isComplex = (v) => isObject(v) || (isArray(v) && v.length > 0 && isObject(v[0]));
+const canScript = (v, val, hasHover) => !hasHover && !(/** @type {any} */ (v)._h) && v.length <= 1 && !isComplex(val);
+const hasHoverPrefix = (prefixes) => prefixes.some(p => p.toLowerCase().includes('hover'));
+const wrapVal = (r, resolved, ctx, k, raw, fromFn) => {
+  const t = resolved || _attachContext(r, ctx);
+  return /** @type {any} */ (_fn[11])(k, raw, /** @type {any} */ (t)[_ctxCache], fromFn);
+};
+
+function createOptsProxy(resolve) {
+  const R = Reflect;
+  const fwd = (fn) => (_t, p) => fn(resolve(), p);
+  return new Proxy({}, {
+    get: (_t, p) => {
+      const o = resolve();
+      return R.get(o, p, o);
+    },
+    set: (_t, p, v) => {
+      const o = resolve();
+      return R.set(o, p, v, o);
+    },
+    deleteProperty: fwd(R.deleteProperty),
+    has: fwd(R.has),
+    ownKeys: () => R.ownKeys(resolve()),
+    getOwnPropertyDescriptor: fwd(R.getOwnPropertyDescriptor),
+    getPrototypeOf: () => R.getPrototypeOf(resolve())
+  });
+}
+
+function seedCache(edgeCache, dyn, out, doneIdx, curKey) {
+  for (let k = 0; k < doneIdx; k += 3) {
+    const key = dyn[k];
+    edgeCache[key] = out[key];
+  }
+  if (curKey !== null) {
+    edgeCache._stack = new Set([curKey]);
+  }
+}
+
+function clearStack(edgeCache, key) {
+  if (key !== null && edgeCache && edgeCache._stack) {
+    edgeCache._stack.delete(key);
+  }
+}
+
+function resolveObjVal(r, resolved, ctx, k, raw, kind) {
+  if (isArray(raw)) {
+    if (!raw.length) {
+      return raw;
+    }
+    const idx = ctx.index;
+    if (kind !== 1 && idx !== undefined) {
+      const el = raw[idx % raw.length];
+      return isObject(el) ? wrapVal(r, resolved, ctx, k, raw, kind > 0) : el;
+    }
+    return isObject(raw[0]) ? wrapVal(r, resolved, ctx, k, raw, kind > 0) : raw;
+  }
+  return isObject(raw) ? wrapVal(r, resolved, ctx, k, raw, kind > 0) : raw;
+}
+
+function finishRest(names, k, out, resolved) {
+  for (let m = names.indexOf(k) + 1; m < names.length; ++m) {
+    const p = names[m];
+    out[p] = resolved[p];
+  }
+}
+
+function createRunner(r, names, dyn) {
+  let busy = false;
+  let curCtx = null;
+  let curOut = null;
+  let doneIdx = 0;
+  let curKey = null;
+  let edgeResolved = null;
+  let edgeCache = null;
+
+  function resolve() {
+    if (!edgeResolved) {
+      edgeResolved = _attachContext(r, curCtx);
+      edgeCache = /** @type {any} */ (edgeResolved)[_ctxCache];
+      seedCache(edgeCache, dyn, curOut, doneIdx, curKey);
+    }
+    return edgeResolved;
+  }
+
+  const proxy = createOptsProxy(resolve);
+
+  function evalEntry(ctx, out, j) {
+    const k = dyn[j];
+    const v = dyn[j + 1];
+    const kind = dyn[j + 2];
+    if (!kind) {
+      out[k] = resolveObjVal(r, null, ctx, k, v, 0);
+      doneIdx = j + 3;
+      return false;
+    }
+    curKey = k;
+    let val = v(ctx, proxy);
+    curKey = null;
+    if (edgeCache) {
+      clearStack(edgeCache, k);
+    }
+    if (val && typeof val === 'object') {
+      val = resolveObjVal(r, edgeResolved, ctx, k, val, kind);
+    }
+    out[k] = val;
+    doneIdx = j + 3;
+    if (edgeResolved) {
+      edgeCache[k] = val;
+      finishRest(names, k, out, edgeResolved);
+      return true;
+    }
+    return false;
+  }
+
+  return (c, cache, planKey, base, i, active, mode) => {
+    if (busy || edgeResolved) {
+      if (edgeResolved) {
+        cache[planKey] = false;
+      }
+      return;
+    }
+    busy = true;
+    let out;
+    try {
+      const ctx = c.getContext(i, active, mode);
+      out = {...base};
+      curCtx = ctx;
+      curOut = out;
+      doneIdx = 0;
+      for (let j = 0; j < dyn.length; j += 3) {
+        if (evalEntry(ctx, out, j)) {
+          break;
+        }
+      }
+    } finally {
+      if (edgeCache) {
+        clearStack(edgeCache, curKey);
+      }
+      curKey = null;
+      busy = false;
+      if (edgeResolved) {
+        cache[planKey] = false;
+      }
+    }
+    return out;
+  };
+}
+
+function buildPlan(r, names, values, hasHover) {
   const {isScriptable, isIndexable} = _descriptors(r);
   const base = {$shared: false};
   const dyn = [];
+  let hasFn = false;
   for (const k of names) {
     const v = r[k];
-    if ((isScriptable(k) && isFunction(v)) || isObject(v)) {
-      return false;
-    }
-    if (isArray(v)) {
-      if (v.length && isObject(v[0])) {
+    if (isScriptable(k) && isFunction(v)) {
+      if (!canScript(v, values[k], hasHover)) {
         return false;
       }
-      if (isIndexable(k)) {
-        dyn.push(k, v);
-        base[k] = undefined;
-        continue;
-      }
+      hasFn = true;
+      dyn.push(k, v, isIndexable(k) ? 2 : 1);
+      base[k] = undefined;
+      continue;
+    }
+    if (isComplex(v)) {
+      return false;
+    }
+    if (isIdxArr(v, k, isIndexable)) {
+      dyn.push(k, v, 0);
+      base[k] = undefined;
+      continue;
     }
     base[k] = v;
   }
-  return dyn.length ? [base, dyn] : false;
+  if (!dyn.length) {
+    return false;
+  }
+  return [base, dyn, hasFn ? createRunner(r, names, dyn) : null];
 }
 
-function readCached(c, cache, key, i, sharing) {
-  const hit = cache[key];
-  if (hit) {
-    return cloneIfNotShared(hit, sharing);
-  }
-  const plan = isIdx(c, i) && cache['\0$' + key];
-  if (!plan) {
-    return;
-  }
-  const out = Object.assign({}, plan[0]);
+function readArr(plan, i) {
+  const out = {...plan[0]};
   const dyn = plan[1];
-  for (let j = 0; j < dyn.length; j += 2) {
+  for (let j = 0; j < dyn.length; j += 3) {
     const a = dyn[j + 1];
     const v = a.length ? a[i % a.length] : a;
     if (isObject(v)) {
@@ -336,6 +485,20 @@ function readCached(c, cache, key, i, sharing) {
     out[dyn[j]] = v;
   }
   return out;
+}
+
+function readCached(c, cache, key, i, sharing, active, mode) {
+  const hit = cache[key];
+  if (hit) {
+    return cloneIfNotShared(hit, sharing);
+  }
+  const planKey = '\0$' + key;
+  const plan = isIdx(c, i) && cache[planKey];
+  if (!plan) {
+    return;
+  }
+  const run = plan[2];
+  return run ? run(c, cache, planKey, plan[0], i, active, mode) : readArr(plan, i);
 }
 
 function storeOpts(c, cache, key, values, sharing, config, scopes, prefixes, names, i) {
@@ -348,7 +511,7 @@ function storeOpts(c, cache, key, values, sharing, config, scopes, prefixes, nam
     const r = config.createResolver(scopes, undefined, prefixes);
     cache['\0r' + key] = r;
     if (isIdx(c, i)) {
-      cache[planKey] = buildPlan(r, names);
+      cache[planKey] = buildPlan(r, names, values, hasHoverPrefix(prefixes));
     }
   }
   return values;
@@ -1110,7 +1273,7 @@ export default class DatasetController {
     const a0 = this.enableOptionSharing && defined(index) && this._resolveAnimations(-1, 'default');
     const sharing = a0 && (mode === 'default' || isDirectUpdateMode(mode) ? a0 : this._resolveAnimations(-1, mode));
     this._cachedMeta._na = sharing && !sharing._properties.size;
-    const cached = readCached(this, cache, cacheKey, index, sharing);
+    const cached = readCached(this, cache, cacheKey, index, sharing, active, mode);
     if (cached) {
       return cached;
     }
