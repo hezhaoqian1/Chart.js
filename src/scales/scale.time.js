@@ -36,7 +36,7 @@ const CANARY_WINTER = 1736904645789; // 2025-01-15T01:30:45.789Z
 const SNAP_TAG = {};
 const SNAP_ERR = {};
 
-/** @type {WeakMap<TimeScale, {adapterCtor: any, formatFn: any, signature: string, optSnap: any, map: Map<string, string>}>} */
+/** @type {WeakMap<TimeScale, {adapterCtor: any, formatFn: any, signature: string, optSnap: any, minorMap: Map<number, string>, majorMap: Map<number, string>}>} */
 const formatCaches = new WeakMap();
 const origGetAllParsed = DatasetController.prototype.getAllParsedValues;
 let origTickFormat;
@@ -107,7 +107,7 @@ function serializeFormat(format) {
   if (!format) {
     return 'u:';
   }
-  if (typeof format !== 'object') {
+  if (!isObject(format)) {
     return null;
   }
   try {
@@ -137,20 +137,24 @@ function formatCanary(adapter, format, key) {
  * @return {string | null}
  */
 function buildCacheSignature(adapter, dtFormat, minorFormat, minorKey, majorFormat, majorKey) {
-  let sig = formatCanary(adapter, minorFormat, minorKey);
-  if (majorFormat && majorKey !== minorKey) {
-    sig += '\x01' + formatCanary(adapter, majorFormat, majorKey);
-  }
-  if (dtFormat) {
-    const dtKey = serializeFormat(dtFormat);
-    if (dtKey === null) {
-      return null;
+  try {
+    let sig = formatCanary(adapter, minorFormat, minorKey);
+    if (majorFormat && majorKey !== minorKey) {
+      sig += '\x01' + formatCanary(adapter, majorFormat, majorKey);
     }
-    if (dtKey !== minorKey && dtKey !== majorKey) {
-      sig += '\x01' + formatCanary(adapter, dtFormat, dtKey);
+    if (dtFormat) {
+      const dtKey = serializeFormat(dtFormat);
+      if (dtKey === null) {
+        return null;
+      }
+      if (dtKey !== minorKey && dtKey !== majorKey) {
+        sig += '\x02' + formatCanary(adapter, dtFormat, dtKey);
+      }
     }
+    return sig;
+  } catch (e) {
+    return null;
   }
-  return sig;
 }
 
 /**
@@ -158,13 +162,15 @@ function buildCacheSignature(adapter, dtFormat, minorFormat, minorKey, majorForm
  * @param {DateAdapter} adapter
  * @param {string} signature
  * @param {*} optSnap
+ * @param {boolean} distinctMajor
  * @return {boolean}
  */
-function isCacheValid(entry, adapter, signature, optSnap) {
+function isCacheValid(entry, adapter, signature, optSnap, distinctMajor) {
   return !!entry
     && entry.adapterCtor === adapter.constructor
     && entry.formatFn === adapter.format
     && entry.signature === signature
+    && (entry.majorMap !== entry.minorMap) === distinctMajor
     && sameSnapshot(entry.optSnap, optSnap);
 }
 
@@ -176,7 +182,7 @@ function isCacheValid(entry, adapter, signature, optSnap) {
  * @param {string | null} minorKey
  * @param {*} majorFormat
  * @param {string | null} majorKey
- * @return {Map<string, string> | null}
+ * @return {{minorMap: Map<number, string>, majorMap: Map<number, string>} | null}
  */
 function getFormatCache(scale, adapter, dtFormat, minorFormat, minorKey, majorFormat, majorKey) {
   if (minorKey === null || majorKey === null) {
@@ -187,16 +193,19 @@ function getFormatCache(scale, adapter, dtFormat, minorFormat, minorKey, majorFo
   if (optSnap === SNAP_ERR) {
     return null;
   }
+  const distinctMajor = !!(majorFormat && majorKey !== minorKey);
   let entry = formatCaches.get(scale);
-  if (!isCacheValid(entry, adapter, signature, optSnap)) {
-    entry = {adapterCtor: adapter.constructor, formatFn: adapter.format, signature, optSnap, map: new Map()};
+  if (!isCacheValid(entry, adapter, signature, optSnap, distinctMajor)) {
+    const minorMap = new Map();
+    const majorMap = distinctMajor ? new Map() : minorMap;
+    entry = {adapterCtor: adapter.constructor, formatFn: adapter.format, signature, optSnap, minorMap, majorMap};
     formatCaches.set(scale, entry);
   }
-  return entry.map;
+  return entry;
 }
 
 /**
- * @param {Map<string, string>} cacheMap
+ * @param {Map<any, any>} cacheMap
  * @param {number} limit
  */
 function trimCache(cacheMap, limit) {
@@ -206,21 +215,19 @@ function trimCache(cacheMap, limit) {
 }
 
 /**
- * @param {Map<string, string>} cacheMap
+ * @param {Map<number, string>} cacheMap
  * @param {DateAdapter} adapter
  * @param {number} time
  * @param {*} format
- * @param {string} prefix
  * @param {number} maxSize
  * @return {string}
  */
-function formatCached(cacheMap, adapter, time, format, prefix, maxSize) {
-  const key = prefix + time;
-  let label = cacheMap.get(key);
-  if (label === undefined && !cacheMap.has(key)) {
+function formatCached(cacheMap, adapter, time, format, maxSize) {
+  let label = cacheMap.get(time);
+  if (label === undefined && !cacheMap.has(time)) {
     label = adapter.format(time, format);
     trimCache(cacheMap, maxSize - 1);
-    cacheMap.set(key, label);
+    cacheMap.set(time, label);
   }
   return label;
 }
@@ -237,26 +244,40 @@ function formatTicksCached(scale, ticks) {
   const majorFormat = scale._majorUnit && formats[scale._majorUnit];
   const minorKey = serializeFormat(minorFormat);
   const majorKey = majorFormat ? serializeFormat(majorFormat) : '';
-  const cacheMap = getFormatCache(scale, adapter, formats.datetime, minorFormat, minorKey, majorFormat, majorKey);
-  if (!cacheMap) {
+  const cache = getFormatCache(scale, adapter, formats.datetime, minorFormat, minorKey, majorFormat, majorKey);
+  if (!cache) {
     return false;
   }
-  const minorPrefix = minorKey + '\0';
-  const majorPrefix = majorFormat ? majorKey + '\0' : '';
+  const {minorMap, majorMap} = cache;
   const ilen = ticks.length;
-  const peakTicks = Math.max(ilen, scale.ticks ? scale.ticks.length : 0);
-  const maxSize = Math.max(peakTicks * 2, 256);
-  trimCache(cacheMap, maxSize);
+  const maxSize = Math.max(ilen, scale.ticks ? scale.ticks.length : 0, 128) * 2;
+  trimCache(minorMap, maxSize);
+  if (majorMap !== minorMap) {
+    trimCache(majorMap, maxSize);
+  }
 
   for (let i = 0; i < ilen; ++i) {
     const tick = ticks[i];
     if (majorFormat && tick.major) {
-      tick.label = formatCached(cacheMap, adapter, tick.value, majorFormat, majorPrefix, maxSize);
+      tick.label = formatCached(majorMap, adapter, tick.value, majorFormat, maxSize);
     } else {
-      tick.label = formatCached(cacheMap, adapter, tick.value, minorFormat, minorPrefix, maxSize);
+      tick.label = formatCached(minorMap, adapter, tick.value, minorFormat, maxSize);
     }
   }
   return true;
+}
+
+/**
+ * @param {DateAdapter} adapter
+ * @param {number} time
+ * @param {number} stepSize
+ * @param {Unit} minor
+ * @param {number} step
+ * @return {boolean}
+ */
+function matchesStep(adapter, time, stepSize, minor, step) {
+  const next = time + step;
+  return next > time && +adapter.add(time, stepSize, minor) === next;
 }
 
 /**
@@ -276,13 +297,35 @@ function resolveFixedStep(adapter, minor, stepSize, first, max) {
   if (!Number.isSafeInteger(step) || step <= 0) {
     return 0;
   }
-  return +adapter.add(first, stepSize, minor) === first + step
-    && +adapter.add(max, stepSize, minor) === max + step
+  const last = first + Math.floor((max - first) / step) * step;
+  return matchesStep(adapter, first, stepSize, minor, step)
+    && (last === first || matchesStep(adapter, last, stepSize, minor, step))
     ? step : 0;
 }
 
 /**
- * @param {number[]} ticks
+ * @param {number} first
+ * @param {number} max
+ * @param {number} step
+ * @param {string} bounds
+ * @return {number[]}
+ */
+function generateFixedTicks(first, max, step, bounds) {
+  const ticks = new Array(Math.floor((max - first) / step) + (bounds === 'ticks' ? 2 : 1));
+  let time = first;
+  let count = 0;
+
+  for (; time < max; time += step) {
+    ticks[count++] = time;
+  }
+  if (time === max || bounds === 'ticks' || count === 1) {
+    ticks[count++] = time;
+  }
+  ticks.length = count;
+  return ticks;
+}
+
+/**
  * @param {DateAdapter} adapter
  * @param {Unit} minor
  * @param {number} stepSize
@@ -290,9 +333,14 @@ function resolveFixedStep(adapter, minor, stepSize, first, max) {
  * @param {number} max
  * @param {string} bounds
  * @param {number[]} [timestamps]
+ * @return {number[]}
  */
-function pushGeneratedTicks(ticks, adapter, minor, stepSize, first, max, bounds, timestamps) {
+function pushGeneratedTicks(adapter, minor, stepSize, first, max, bounds, timestamps) {
   const fixedStep = resolveFixedStep(adapter, minor, stepSize, first, max);
+  if (fixedStep && !timestamps) {
+    return generateFixedTicks(first, max, fixedStep, bounds);
+  }
+  const ticks = [];
   let time = first;
   let count = 0;
 
@@ -309,6 +357,7 @@ function pushGeneratedTicks(ticks, adapter, minor, stepSize, first, max, bounds,
   if (time === max || bounds === 'ticks' || count === 1) {
     addTick(ticks, time, timestamps);
   }
+  return ticks;
 }
 
 /**
@@ -667,22 +716,89 @@ function addTick(ticks, time, timestamps) {
 }
 
 /**
+ * @param {number[]} values
+ * @return {boolean}
+ */
+function isStrictlyAscending(values) {
+  let prev = values[0];
+  if (typeof prev !== 'number' || Number.isNaN(prev)) {
+    return false;
+  }
+  for (let i = 1, ilen = values.length; i < ilen; ++i) {
+    const v = values[i];
+    if (typeof v !== 'number' || !(v > prev)) {
+      return false;
+    }
+    prev = v;
+  }
+  return true;
+}
+
+/**
+ * @param {number[]} values
+ * @param {number} target
+ * @param {number} lo
+ * @param {number} len
+ * @return {number}
+ */
+function findTickIndex(values, target, lo, len) {
+  let hi = len;
+  while (lo < hi) {
+    const mid = (lo + hi) >>> 1;
+    if (values[mid] < target) {
+      lo = mid + 1;
+    } else {
+      hi = mid;
+    }
+  }
+  return lo;
+}
+
+/**
+ * @param {number[]} values
+ * @return {Map<number, number>}
+ */
+function buildTickMap(values) {
+  /** @type {Map<number, number>} */
+  const map = new Map();
+  for (let i = 0, ilen = values.length; i < ilen; ++i) {
+    map.set(values[i], i);
+  }
+  return map;
+}
+
+/**
  * @param {TimeScale} scale
  * @param {object[]} ticks
- * @param {object} map
+ * @param {number[]} values
  * @param {Unit} majorUnit
  * @return {object[]}
  */
-function setMajorTicks(scale, ticks, map, majorUnit) {
+function setMajorTicks(scale, ticks, values, majorUnit) {
   const adapter = scale._adapter;
-  const first = +adapter.startOf(ticks[0].value, majorUnit);
-  const last = ticks[ticks.length - 1].value;
-  let major, index;
+  const len = values.length;
+  const map = isStrictlyAscending(values) ? null : buildTickMap(values);
+  const first = +adapter.startOf(values[0], majorUnit);
+  const last = values[len - 1];
+  let lo = 0;
+  let prev = -Infinity;
 
-  for (major = first; major <= last; major = +adapter.add(major, 1, majorUnit)) {
-    index = map.get(major);
-    if (index >= 0) {
-      ticks[index].major = true;
+  for (let major = first; major <= last; major = +adapter.add(major, 1, majorUnit)) {
+    if (map) {
+      const index = map.get(major);
+      if (index >= 0) {
+        ticks[index].major = true;
+      }
+    } else {
+      if (major < prev) {
+        lo = 0;
+      }
+      prev = major;
+      lo = findTickIndex(values, major, lo, len);
+      if (lo < len && values[lo] === major) {
+        ticks[lo].major = true;
+        lo++;
+      }
     }
   }
   return ticks;
@@ -708,12 +824,7 @@ function ticksFromTimestamps(scale, values, majorUnit) {
 
   // We set the major ticks separately from the above loop because calling startOf for every tick
   // is expensive when there is a large number of ticks
-  /** @type {Map<number, number>} */
-  const map = new Map();
-  for (i = 0; i < ilen; ++i) {
-    map.set(values[i], i);
-  }
-  return setMajorTicks(scale, ticks, map, majorUnit);
+  return setMajorTicks(scale, ticks, values, majorUnit);
 }
 
 export default class TimeScale extends Scale {
@@ -983,7 +1094,6 @@ export default class TimeScale extends Scale {
     const stepSize = valueOrDefault(options.ticks.stepSize, 1);
     const weekday = minor === 'week' ? timeOpts.isoWeekday : false;
     const hasWeekday = isNumber(weekday) || weekday === true;
-    const ticks = [];
     let first = min;
 
     // For 'week' unit, handle the first day of week option
@@ -1000,9 +1110,7 @@ export default class TimeScale extends Scale {
     }
 
     const timestamps = options.ticks.source === 'data' ? this.getDataTimestamps() : undefined;
-    pushGeneratedTicks(ticks, adapter, minor, stepSize, first, max, options.bounds, timestamps);
-
-    return ticks;
+    return pushGeneratedTicks(adapter, minor, stepSize, first, max, options.bounds, timestamps);
   }
 
   /**
