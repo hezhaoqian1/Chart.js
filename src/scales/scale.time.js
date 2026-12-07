@@ -1,6 +1,7 @@
 import adapters from '../core/core.adapters.js';
 import {callback as call, finiteOrDefault, isFinite, isNullOrUndef, isObject, mergeIf, valueOrDefault} from '../helpers/helpers.core.js';
 import {toRadians, isNumber, _limitValue} from '../helpers/helpers.math.js';
+import DatasetController from '../core/core.datasetController.js';
 import Scale from '../core/core.scale.js';
 import {_arrayUnique, _filterBetween, _lookup} from '../helpers/helpers.collection.js';
 
@@ -37,7 +38,9 @@ const SNAP_ERR = {};
 
 /** @type {WeakMap<TimeScale, {adapterCtor: any, formatFn: any, signature: string, optSnap: any, map: Map<string, string>}>} */
 const formatCaches = new WeakMap();
+const origGetAllParsed = DatasetController.prototype.getAllParsedValues;
 let origTickFormat;
+let origNormalize;
 
 /**
  * @param {*} value
@@ -314,6 +317,238 @@ function pushGeneratedTicks(ticks, adapter, minor, stepSize, first, max, bounds,
  */
 function sorter(a, b) {
   return a - b;
+}
+
+/**
+ * Normalizes any -0 entry in a strictly-ascending array to +0.
+ * Mutates in place when `inPlace` is true; otherwise copies only if -0 is present.
+ * @param {number[]} values
+ * @param {boolean} [inPlace]
+ * @return {number[]}
+ */
+function stripNegZero(values, inPlace) {
+  if (values[0] > 0 || values[values.length - 1] < 0) {
+    return values;
+  }
+  const {lo, hi} = _lookup(values, 0);
+  const idx = Object.is(values[lo], -0) ? lo : Object.is(values[hi], -0) ? hi : -1;
+  if (idx < 0) {
+    return values;
+  }
+  const out = inPlace ? values : values.slice();
+  out[idx] = 0;
+  return out;
+}
+
+/**
+ * Continues deduplicating values known to be strictly ascending in [0, dupIdx)
+ * with values[dupIdx] === values[dupIdx - 1].
+ * Returns null if a subsequent element is non-numeric, NaN, or out of order.
+ * @param {number[]} values
+ * @param {number} dupIdx
+ * @return {number[] | null}
+ */
+function dedupSortedFrom(values, dupIdx) {
+  const len = values.length;
+  const out = stripNegZero(values.slice(0, dupIdx), true);
+  let prev = out[dupIdx - 1];
+  for (let i = dupIdx + 1; i < len; ++i) {
+    const v = values[i];
+    if (typeof v !== 'number' || !(v >= prev)) {
+      return null;
+    }
+    if (v > prev) {
+      prev = v + 0;
+      out.push(prev);
+    }
+  }
+  return out;
+}
+
+/**
+ * Fast O(N) deduplication for already-sorted numeric arrays (normalizing -0 to +0).
+ * Returns null if values is unsorted or contains NaN / non-numbers.
+ * @param {number[]} values
+ * @return {number[] | null}
+ */
+function tryDedupSorted(values) {
+  const len = values.length;
+  if (len === 0) {
+    return values;
+  }
+  let prev = values[0];
+  if (typeof prev !== 'number' || Number.isNaN(prev)) {
+    return null;
+  }
+  let i = 1;
+  for (; i < len; ++i) {
+    const v = values[i];
+    if (typeof v !== 'number' || !(v > prev)) {
+      break;
+    }
+    prev = v;
+  }
+  if (i === len) {
+    return stripNegZero(values);
+  }
+  return values[i] === prev ? dedupSortedFrom(values, i) : null;
+}
+
+/**
+ * Merges two strictly-ascending deduplicated numeric arrays into one.
+ * @param {number[]} a
+ * @param {number[]} b
+ * @return {number[]}
+ */
+function _mergeUniqueSorted(a, b) {
+  const alen = a.length;
+  const blen = b.length;
+  const out = [];
+  let i = 0;
+  let j = 0;
+
+  while (i < alen && j < blen) {
+    const av = a[i];
+    const bv = b[j];
+    if (av < bv) {
+      out.push(av);
+      ++i;
+    } else if (bv < av) {
+      out.push(bv);
+      ++j;
+    } else {
+      out.push(av);
+      ++i;
+      ++j;
+    }
+  }
+  while (i < alen) {
+    out.push(a[i++]);
+  }
+  while (j < blen) {
+    out.push(b[j++]);
+  }
+  return out;
+}
+
+/**
+ * Balanced pairwise merge of sorted unique numeric arrays in O(N log K).
+ * @param {number[][]} runs
+ * @return {number[]}
+ */
+function mergeAllSorted(runs) {
+  let count = runs.length;
+  if (count === 0) {
+    return [];
+  }
+  while (count > 1) {
+    let next = 0;
+    for (let i = 0; i < count; i += 2) {
+      runs[next++] = i + 1 < count
+        ? _mergeUniqueSorted(runs[i], runs[i + 1])
+        : runs[i];
+    }
+    count = next;
+  }
+  return runs[0];
+}
+
+/**
+ * Returns true if every finite parsed[k][axis] is contained in strictly-ascending base
+ * (zero-allocation O(N+M) skip for aligned/subset datasets; conservatively returns false if unsorted).
+ * @param {object[]} parsed
+ * @param {string} axis
+ * @param {number[]} base
+ * @return {boolean}
+ */
+function isParsedSubset(parsed, axis, base) {
+  const plen = parsed.length;
+  const blen = base.length;
+  let bi = 0;
+  for (let i = 0; i < plen; ++i) {
+    const v = parsed[i][axis];
+    if (!isFinite(v)) {
+      continue;
+    }
+    while (bi < blen && base[bi] < v) {
+      ++bi;
+    }
+    if (bi >= blen || base[bi] !== v) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
+ * @param {any} controller
+ * @param {TimeScale} scale
+ * @return {number[]}
+ */
+function getOwnedParsedValues(controller, scale) {
+  const values = controller.getAllParsedValues(scale);
+  return controller.getAllParsedValues === origGetAllParsed
+    ? values
+    : values.slice();
+}
+
+/**
+ * @param {any} controller
+ * @param {TimeScale} scale
+ * @return {number[] | null}
+ */
+function extractSortedUnique(controller, scale) {
+  const values = getOwnedParsedValues(controller, scale);
+  const fast = tryDedupSorted(values);
+  if (fast) {
+    return fast;
+  }
+  values.sort(sorter);
+  return tryDedupSorted(values);
+}
+
+/**
+ * @param {any} controller
+ * @param {string} axis
+ * @param {number[] | null} base
+ * @return {boolean}
+ */
+function canSkipParsed(controller, axis, base) {
+  if (!base || controller.getAllParsedValues !== origGetAllParsed) {
+    return false;
+  }
+  const parsed = controller._cachedMeta && controller._cachedMeta._parsed;
+  return !!parsed && isParsedSubset(parsed, axis, base);
+}
+
+/**
+ * @param {TimeScale} scale
+ * @param {object[]} metas
+ * @return {number[] | null}
+ */
+function mergeDatasetTimestamps(scale, metas) {
+  const axis = scale.axis;
+  const runs = [];
+  let base = null;
+
+  for (let i = 0, ilen = metas.length; i < ilen; ++i) {
+    const controller = /** @type {any} */ (metas[i]).controller;
+    if (canSkipParsed(controller, axis, base)) {
+      continue;
+    }
+    const run = extractSortedUnique(controller, scale);
+    if (!run) {
+      return null;
+    }
+    if (run.length) {
+      runs.push(run);
+      if (!base || run.length > base.length) {
+        base = run;
+      }
+    }
+  }
+
+  return mergeAllSorted(runs);
 }
 
 /**
@@ -924,19 +1159,30 @@ export default class TimeScale extends Scale {
 	 */
   getDataTimestamps() {
     let timestamps = this._cache.data || [];
-    let i, ilen;
 
     if (timestamps.length) {
       return timestamps;
     }
 
     const metas = this.getMatchingVisibleMetas();
+    const ilen = metas.length;
 
-    if (this._normalized && metas.length) {
+    if (this._normalized && ilen) {
       return (this._cache.data = metas[0].controller.getAllParsedValues(this));
     }
 
-    for (i = 0, ilen = metas.length; i < ilen; ++i) {
+    if (ilen === 1) {
+      return (this._cache.data = this.normalize(getOwnedParsedValues(metas[0].controller, this)));
+    }
+
+    if (ilen > 1 && this.normalize === origNormalize) {
+      const merged = mergeDatasetTimestamps(this, metas);
+      if (merged) {
+        return (this._cache.data = merged);
+      }
+    }
+
+    for (let i = 0; i < ilen; ++i) {
       timestamps = timestamps.concat(metas[i].controller.getAllParsedValues(this));
     }
 
@@ -967,9 +1213,15 @@ export default class TimeScale extends Scale {
 	 * @protected
 	 */
   normalize(values) {
+    const fast = tryDedupSorted(values);
+    if (fast) {
+      return fast;
+    }
     // It seems to be somewhat faster to do sorting first
-    return _arrayUnique(values.sort(sorter));
+    values.sort(sorter);
+    return tryDedupSorted(values) || _arrayUnique(values);
   }
 }
 
 origTickFormat = /** @type {any} */ (TimeScale.prototype)._tickFormatFunction;
+origNormalize = /** @type {any} */ (TimeScale.prototype).normalize;
