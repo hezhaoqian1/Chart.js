@@ -88,7 +88,7 @@ const getBoxSize = (labelOpts: LegendLabelOptions, fontSize: number) => {
   };
 };
 
-const itemsEqual = (a: LegendItem | null, b: LegendItem | null) => a !== null && b !== null && a.datasetIndex === b.datasetIndex && a.index === b.index;
+const itemsEqual = (a: LegendItem | null, b: LegendItem | null) => Boolean(a && b) && a.datasetIndex === b.datasetIndex && a.index === b.index;
 
 function getAlignedHitBox(x: number, width: number, boxWidth: number, fontSize: number, textAlign: TextAlign, right: number) {
   const textWidth = width - boxWidth - fontSize / 2;
@@ -206,6 +206,8 @@ export class Legend extends Element<AnyObject, LegendOpts> implements LayoutItem
     // are correctly formatted so we need to bail out as early as possible.
     if (!options.display) {
       this.width = this.height = 0;
+      this.legendHitBoxes = [];
+      this._hoveredItem = null;
       return;
     }
 
@@ -536,8 +538,7 @@ export class Legend extends Element<AnyObject, LegendOpts> implements LayoutItem
       }
     });
 
-    // @ts-expect-error restoreTextDirection takes the [value, priority] pair that overrideTextDirection saved, not the direction.
-    restoreTextDirection(this.ctx, opts.textDirection);
+    restoreTextDirection(this.ctx, opts.textDirection ? (this.ctx as {prevTextDirection?: [string, string]}).prevTextDirection : undefined);
   }
 
   /**
@@ -587,7 +588,7 @@ export class Legend extends Element<AnyObject, LegendOpts> implements LayoutItem
     ctx.fillStyle = titleOpts.color;
     ctx.font = titleFont.string;
 
-    renderText(ctx, titleOpts.text, x, y, titleFont);
+    renderText(ctx, titleOpts.text, rtlHelper.x(x), y, titleFont);
   }
 
   /**
@@ -597,7 +598,8 @@ export class Legend extends Element<AnyObject, LegendOpts> implements LayoutItem
     const titleOpts = this.options.title;
     const titleFont = toFont(titleOpts.font);
     const titlePadding = toPadding(titleOpts.padding);
-    return titleOpts.display ? titleFont.lineHeight + titlePadding.height : 0;
+    const lineCount = isArray(titleOpts.text) ? titleOpts.text.length : 1;
+    return titleOpts.display ? lineCount * titleFont.lineHeight + titlePadding.height : 0;
   }
 
   /**
@@ -635,7 +637,7 @@ export class Legend extends Element<AnyObject, LegendOpts> implements LayoutItem
         if (_isBetween(x, hitBox.left, hitBox.left + hitBox.width)
           && _isBetween(y, hitBox.top, hitBox.top + hitBox.height)) {
           // Touching an element
-          return this.legendItems[i];
+          return this.legendItems[i] || null;
         }
       }
     }

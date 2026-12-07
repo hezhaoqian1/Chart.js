@@ -31,7 +31,8 @@ function wrapBoxes(boxes) {
 
   for (i = 0, ilen = (boxes || []).length; i < ilen; ++i) {
     box = boxes[i];
-    ({position: pos, options: {stack, stackWeight = 1}} = box);
+    pos = box.position;
+    ({stack, stackWeight = 1} = box.options || {});
     layoutBoxes.push({
       index: i,
       box,
@@ -119,14 +120,16 @@ function updateDims(chartArea, params, layout, stacks) {
 
   // dynamically placed boxes size is not considered
   if (!isObject(pos)) {
-    if (layout.size) {
-      // this layout was already counted for, lets first reduce old size
-      chartArea[pos] -= layout.size;
+    const boxSize = Math.max(0, layout.horizontal ? box.height : box.width);
+    const stack = stacks[layout.stack];
+    if (stack) {
+      const newSize = Math.max(stack.size, boxSize);
+      chartArea[pos] += newSize - stack.size;
+      stack.size = newSize;
+    } else {
+      chartArea[pos] += boxSize - (layout.size || 0);
+      layout.size = boxSize;
     }
-    const stack = stacks[layout.stack] || {size: 0, count: 1};
-    stack.size = Math.max(stack.size, layout.horizontal ? box.height : box.width);
-    layout.size = stack.size / stack.count;
-    chartArea[pos] += layout.size;
   }
 
   if (box.getPadding) {
